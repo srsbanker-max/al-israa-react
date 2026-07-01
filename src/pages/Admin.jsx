@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import Store from "../lib/store.js";
 import Cloud, { cloudOn } from "../lib/cloud.js";
-import { loadSchedule, loadManagement, loadSupervisors, loadProgress, loadTasks, loadExams, loadLiveSessions, loadHonors, loadBlog } from "../lib/data.js";
+import { loadSchedule, loadManagement, loadSupervisors, loadProgress, loadTasks, loadExams, loadLiveSessions, loadHonors, loadBlog, loadRegistrations } from "../lib/data.js";
+import { supaOn } from "../lib/supabase.js";
+import { signInAdmin, signOut as authSignOut } from "../lib/auth.js";
 import { seedDemo, clearDemo, DEMO_LOGINS } from "../lib/seed.js";
 import { exportData, importData } from "../lib/backup.js";
 import StudentsPanel from "../components/admin/StudentsPanel.jsx";
@@ -24,19 +26,13 @@ function fmtDate(iso) {
 }
 
 async function getRequests() {
-  if (cloudOn()) {
-    try {
-      const res = await Cloud.fetchRegistrations();
-      if (res && res.ok && Array.isArray(res.data)) {
-        return res.data.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
-      }
-    } catch (e) { /* fall back */ }
-  }
-  return Store.getRegistrations();
+  const rows = await loadRegistrations();
+  return rows.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
 }
 
 export default function Admin() {
-  const [authed, setAuthed] = useState(() => sessionStorage.getItem(SESSION_KEY) === "1");
+  const [authed, setAuthed] = useState(() => !supaOn() && sessionStorage.getItem(SESSION_KEY) === "1");
+  const [email, setEmail] = useState("");
   const [pwd, setPwd] = useState("");
   const [loginError, setLoginError] = useState("");
   const [panel, setPanel] = useState("dashboard");
@@ -126,18 +122,40 @@ export default function Admin() {
     return () => window.removeEventListener("popstate", applyHash);
   }, [authed]);
 
-  function handleLogin(e) {
+  useEffect(() => {
+    if (!supaOn()) return;
+    import("../lib/auth.js").then(({ getSessionMe }) =>
+      getSessionMe().then((m) => { if (m && m.role === "admin") setAuthed(true); })
+    );
+  }, []);
+
+  async function handleLogin(e) {
     e.preventDefault();
+    setLoginError("");
+    if (supaOn()) {
+      if (!email.trim() || !pwd) { setLoginError("أدخل البريد وكلمة المرور."); return; }
+      const res = await signInAdmin(email.trim(), pwd);
+      if (res.ok) {
+        setAuthed(true);
+        setLoginError("");
+      } else if (res.error === "not_admin") {
+        setLoginError("هذا الحساب ليس مديرًا. اطلب من مدير المقرأة منحك صلاحية admin.");
+      } else {
+        setLoginError("البريد أو كلمة المرور غير صحيحة.");
+      }
+      return;
+    }
     if (pwd === Store.getSettings().adminPassword) {
       sessionStorage.setItem(SESSION_KEY, "1");
       setAuthed(true);
-      setLoginError("");
     } else {
       setLoginError("كلمة المرور غير صحيحة، حاول مرة أخرى.");
     }
   }
-  function logout() {
+  async function logout() {
+    if (supaOn()) await authSignOut();
     sessionStorage.removeItem(SESSION_KEY);
+    setEmail("");
     setPwd("");
     setAuthed(false);
   }
@@ -151,6 +169,13 @@ export default function Admin() {
             <h1>لوحة الإدارة</h1>
             <p>مقرأة الإسراء العالمية</p>
             <div className="field">
+              {supaOn() ? (
+                <>
+                  <label htmlFor="adminEmail">البريد الإلكتروني (حساب المدير)</label>
+                  <input type="email" id="adminEmail" placeholder="admin@mail.com" autoComplete="username"
+                    value={email} onChange={(e) => setEmail(e.target.value)} />
+                </>
+              ) : null}
               <label htmlFor="pwd">كلمة المرور</label>
               <input type="password" id="pwd" placeholder="أدخل كلمة المرور" autoComplete="current-password"
                 value={pwd} onChange={(e) => setPwd(e.target.value)} />
@@ -158,7 +183,11 @@ export default function Admin() {
             <button type="submit" className="btn btn--gold btn--block" style={{ marginTop: 16 }}>دخول</button>
             <div className="admin-login__error">{loginError}</div>
             <Link to="/" className="btn btn--ghost btn--block" style={{ marginTop: 12 }}>← العودة إلى الصفحة الرئيسية</Link>
-            <p style={{ marginTop: 14, fontSize: ".8rem", opacity: .7 }}>كلمة المرور الافتراضية: israa2026 (يمكن تغييرها من الإعدادات)</p>
+            <p style={{ marginTop: 14, fontSize: ".8rem", opacity: .7 }}>
+              {supaOn()
+                ? "سجّل دخولك بحساب مدير (role=admin في Supabase)."
+                : "كلمة المرور الافتراضية: israa2026 (يمكن تغييرها من الإعدادات)"}
+            </p>
           </form>
         </div>
         <div className={"toast" + (toastMsg ? " show" : "")}>{toastMsg}</div>
