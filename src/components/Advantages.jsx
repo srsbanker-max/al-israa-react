@@ -1,5 +1,7 @@
 import Reveal from "./Reveal.jsx";
 import { useApp } from "../context/AppContext.jsx";
+import { useHomeContent } from "../hooks/useHomeContent.js";
+import { homeText } from "../lib/homeContent.js";
 
 const I = {
   remote: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>,
@@ -12,34 +14,27 @@ const I = {
   report: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"/><path d="m7 14 3-3 3 3 5-6"/></svg>,
 };
 
-const ITEMS = [
-  { icon: I.remote, ar: "تعليمٌ عن بُعد عبر منصةٍ إلكترونيةٍ تفاعليةٍ آمنة.", en: "Remote learning via a safe, interactive online platform." },
-  { icon: I.clock, ar: "مرونةٌ في الأوقات تناسب مختلف الفئات.", en: "Flexible timings suited to all groups." },
-  { icon: I.teacher, ar: "معلّمون ومعلّماتٌ مؤهّلون ومجازون.", en: "Qualified, certified male and female teachers." },
-  { icon: I.cert, ar: "تعليمٌ قرآنيٌّ بإشرافٍ معتمدٍ وشهاداتٌ موثّقة.", en: "Accredited Quran education with certified diplomas." },
-  { icon: I.globe, ar: "يمكنك التسجيل من مكانك أينما كنت.", en: "Register from wherever you are." },
-  { icon: I.plan, ar: "خططٌ تعليميةٌ واضحة (حفظ - مراجعة - تصحيح).", en: "Clear learning plans (memorize - revise - correct)." },
-  { icon: I.mosque, ar: "بيئةٌ تعليميةٌ منضبطةٌ تراعي الضوابط الشرعية.", en: "A disciplined environment observing Shariah guidelines." },
-  { icon: I.report, ar: "متابعةٌ وتقاريرٌ دوريةٌ لمستوى الطالب.", en: "Ongoing follow-up and periodic student reports." },
-];
+const ICONS = [I.remote, I.clock, I.teacher, I.cert, I.globe, I.plan, I.mosque, I.report];
 
-export default function Advantages({ settings = {} }) {
+export default function Advantages() {
   const { lang } = useApp();
   const en = lang === "en";
-  const name = settings.academyName || "مقرأة الإسراء العالمية";
+  const home = useHomeContent();
+  const f = home.features || {};
+  const items = Array.isArray(f.items) ? f.items : [];
 
   return (
     <section id="features" className="section adv">
       <div className="container">
         <Reveal className="section__head section__head--center">
-          <h2 className="section__title">{en ? "Our academy's advantages" : `مزايا ${name}`}</h2>
+          <h2 className="section__title">{homeText("features", "title", en, home)}</h2>
           <div className="adv__divider"><span>★</span></div>
         </Reveal>
         <div className="adv__grid">
-          {ITEMS.map((it, i) => (
-            <Reveal as="article" className="adv__card" key={i}>
-              <div className="adv__icon">{it.icon}</div>
-              <p>{en ? it.en : it.ar}</p>
+          {items.map((it, i) => (
+            <Reveal as="article" className="adv__card" key={it.id || i}>
+              <div className="adv__icon">{ICONS[i % ICONS.length]}</div>
+              <p>{en ? (it.en || it.ar) : it.ar}</p>
             </Reveal>
           ))}
         </div>

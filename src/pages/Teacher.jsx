@@ -2,12 +2,15 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
 import Store from "../lib/store.js";
 import Cloud, { cloudOn } from "../lib/cloud.js";
-import { loadRegistrations, loadProgress, loadTasks, loadExams, loadSchedule, loadBlog } from "../lib/data.js";
+import { loadRegistrations, loadProgress, loadTasks, loadExams, loadSchedule, loadBlog, loadSupervisors, loadSubjects, loadSubjectGrades } from "../lib/data.js";
 import { fmtTime, TYPE_LABEL, TYPE_CLASS } from "../lib/calendar.js";
 import { seedForTeacher } from "../lib/seed.js";
 import { AppProvider, useApp } from "../context/AppContext.jsx";
 import StudentsPanel from "../components/admin/StudentsPanel.jsx";
 import BlogPanel from "../components/admin/BlogPanel.jsx";
+import { TeacherProgressOverview } from "../components/ProgressCharts.jsx";
+import { CohortGradesOverview } from "../components/SubjectGradesSection.jsx";
+import TeacherReportsPanel from "../components/teacher/TeacherReportsPanel.jsx";
 
 const afterWrite = (fn) => setTimeout(fn, 1100);
 const firstName = (n) => String(n || "").trim().split(/\s+/)[0] || "حسابي";
@@ -57,6 +60,9 @@ function TeacherInner() {
   const [exams, setExams] = useState([]);
   const [schedule, setSchedule] = useState([]);
   const [blog, setBlog] = useState([]);
+  const [subjects, setSubjects] = useState([]);
+  const [subjectGrades, setSubjectGrades] = useState([]);
+  const [teacherRole, setTeacherRole] = useState(me?.teacherRole || "");
   const [avatarV, setAvatarV] = useState(0);
 
   const reloadRegs = useCallback(async () => setRegistrations(await loadRegistrations()), []);
@@ -65,10 +71,26 @@ function TeacherInner() {
   const reloadExams = useCallback(async () => setExams(await loadExams()), []);
   const reloadSchedule = useCallback(async () => setSchedule(await loadSchedule()), []);
   const reloadBlog = useCallback(async () => setBlog(await loadBlog()), []);
+  const reloadSubjects = useCallback(async () => setSubjects(await loadSubjects()), []);
+  const reloadSubjectGrades = useCallback(async () => setSubjectGrades(await loadSubjectGrades()), []);
 
   useEffect(() => {
-    reloadRegs(); reloadProgress(); reloadTasks(); reloadExams(); reloadSchedule(); reloadBlog();
-  }, [reloadRegs, reloadProgress, reloadTasks, reloadExams, reloadSchedule, reloadBlog]);
+    reloadRegs(); reloadProgress(); reloadTasks(); reloadExams(); reloadSchedule(); reloadBlog(); reloadSubjects(); reloadSubjectGrades();
+  }, [reloadRegs, reloadProgress, reloadTasks, reloadExams, reloadSchedule, reloadBlog, reloadSubjects, reloadSubjectGrades]);
+
+  useEffect(() => {
+    if (!me) return;
+    if (me.teacherRole) { setTeacherRole(me.teacherRole); return; }
+    let alive = true;
+    loadSupervisors().then((list) => {
+      if (!alive) return;
+      const hit = (list || []).find((s) =>
+        (me.id && s.id === me.id) || (me.name && (s.name || "").trim() === me.name.trim())
+      );
+      if (hit && hit.role) setTeacherRole(hit.role);
+    });
+    return () => { alive = false; };
+  }, [me]);
 
   // وصول الطلاب المُحوّلين تلقائيًا: أعد تحميل الطلبات عند العودة للصفحة + كل 20 ثانية.
   useEffect(() => {
@@ -146,8 +168,8 @@ function TeacherInner() {
     e.preventDefault();
     if (!scForm.time || !scForm.title.trim()) { toast("أدخل وقت المحاضرة وعنوانها"); return; }
     const entry = { day: scForm.day, time: scForm.time, type: scForm.type, title: scForm.title.trim(), teacher: teacherName, program: scForm.program, gender: teacherGender };
-    if (cloudOn()) { entry.id = "s" + Date.now(); Cloud.admin("sched_add", { data: entry }); toast("جارٍ الحفظ…"); afterWrite(reloadSchedule); }
-    else { Store.addSchedule(entry); reloadSchedule(); toast("تم تثبيت المحاضرة في جدولك"); }
+    if (cloudOn()) { entry.id = "s" + Date.now(); Cloud.admin("sched_add", { data: entry }); Store.syncLiveFromSchedule(entry); toast("جارٍ الحفظ…"); afterWrite(reloadSchedule); }
+    else { Store.addSchedule(entry); reloadSchedule(); toast("تم تثبيت المحاضرة في الجدول واللقاءات"); }
     setScForm({ day: Store.DAYS[0], time: "", type: "recite", title: "", program: "" });
   }
   function removeLecture(id) {
@@ -192,7 +214,7 @@ function TeacherInner() {
               <label className="stu-avatar__edit" title="تغيير صورتي">📷<input type="file" accept="image/*" hidden onChange={onAvatar} /></label>
             </div>
             <b>{me.name}</b>
-            <span className="muted">معلّم / مشرف</span>
+            <span className="muted">{teacherRole || "معلّم / معلّمة"}</span>
           </div>
 
           <div className="admin-nav__group">
@@ -204,6 +226,7 @@ function TeacherInner() {
             <span className="admin-nav__label">طلابي</span>
             {navItem("students", "🎓", "ملفات طلابي")}
             {navItem("submissions", "📩", "حلول الواجبات", submissions.length ? <span className="badge">{submissions.length}</span> : null)}
+            {navItem("reports", "📋", "التقارير")}
           </div>
           <div className="admin-nav__group">
             <span className="admin-nav__label">المحتوى</span>
@@ -241,8 +264,15 @@ function TeacherInner() {
                 <div className="admin-stat"><b>{mySchedule.length}</b><span>حلقاتي الأسبوعية</span></div>
                 <div className="admin-stat"><b>{progress.filter((p) => myStudentIds.includes(p.studentId)).length}</b><span>إنجازات مسجّلة</span></div>
               </div>
+              {!!myStudents.length && (
+                <TeacherProgressOverview students={myStudents} allProgress={progress} />
+              )}
+              {!!myStudents.length && (
+                <CohortGradesOverview students={myStudents} subjects={subjects} grades={subjectGrades} />
+              )}
               <h3 className="dash-subtitle">الوصول السريع</h3>
               <div className="dash-actions">
+                <button className="dash-card" onClick={() => go("reports")}><span className="dash-card__ic">📋</span><b>التقارير</b><span>طباعة كشوف الطلاب والدرجات والواجبات</span></button>
                 <button className="dash-card" onClick={() => go("students")}><span className="dash-card__ic">🎓</span><b>ملفات طلابي</b><span>سجّل الإنجاز والواجبات والاختبارات</span></button>
                 <button className="dash-card" onClick={() => go("submissions")}><span className="dash-card__ic">📩</span><b>حلول الواجبات</b><span>راجع واعتمد حلول طلابك</span></button>
                 <button className="dash-card" onClick={() => go("schedule")}><span className="dash-card__ic">🗓️</span><b>جدول حلقاتي</b><span>مواعيد حلقاتك الأسبوعية</span></button>
@@ -259,15 +289,19 @@ function TeacherInner() {
                 progress={progress}
                 tasks={tasks}
                 exams={exams}
+                subjects={subjects}
+                subjectGrades={subjectGrades}
                 reloadProgress={reloadProgress}
                 reloadTasks={reloadTasks}
                 reloadExams={reloadExams}
+                reloadSubjectGrades={reloadSubjectGrades}
                 toast={toast}
+                editorName={teacherName}
               />
             ) : (
               <section className="admin-panel active">
                 <div className="admin-card" style={{ textAlign: "center" }}>
-                  <p className="schedule__empty">لا يوجد طلاب معيّنون لك بعد. يقوم مدير المقرأة بتعيين الطلاب للمشرفين.</p>
+                  <p className="schedule__empty">لا يوجد طلاب معيّنون لك بعد. يقوم مدير المقرأة بتعيين الطلاب للمعلّمين.</p>
                   <button className="btn btn--gold btn--sm" onClick={fillDemo}>🧪 تعبئة بيانات تجريبية لطلابي</button>
                 </div>
               </section>
@@ -303,6 +337,21 @@ function TeacherInner() {
             </section>
           )}
 
+          {/* ===== REPORTS ===== */}
+          {panel === "reports" && (
+            <TeacherReportsPanel
+              students={myStudents}
+              progress={progress}
+              tasks={tasks}
+              exams={exams}
+              subjects={subjects}
+              subjectGrades={subjectGrades}
+              schedule={schedule}
+              teacherName={teacherName}
+              toast={toast}
+            />
+          )}
+
           {/* ===== BLOG ===== */}
           {panel === "blog" && (
             <BlogPanel posts={blog} reload={reloadBlog} toast={toast} defaultAuthor={me.name} ownerOnly />
@@ -313,7 +362,7 @@ function TeacherInner() {
             <section className="admin-panel active">
               <div className="admin-card">
                 <h2>إضافة محاضرة / حلقة</h2>
-                <p className="muted">أضف محاضراتك وحلقاتك الخاصة بك، وتُثبَّت في جدولك وتظهر في الموقع باسمك.</p>
+                <p className="muted">أضف محاضراتك وحلقاتك الخاصة بك — تظهر في جدول الموقع وفي قسم «التعلّم عن بُعد»، وتُضاف تلقائيًا لطلابك المعيّنين.</p>
                 <form className="admin-form" onSubmit={addLecture}>
                   <div className="field">
                     <label>اليوم</label>
@@ -380,7 +429,7 @@ function TeacherInner() {
                   </div>
                   <div className="stu-head__info">
                     <h2>{me.name}</h2>
-                    <p className="muted">معلّم / مشرف{me.phone ? " · " + me.phone : ""}</p>
+                    <p className="muted">{teacherRole || "معلّم / معلّمة"}{me.phone ? " · " + me.phone : ""}</p>
                     <p className="muted">عدد طلابك: {myStudents.length}</p>
                   </div>
                 </div>

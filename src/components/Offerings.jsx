@@ -1,5 +1,7 @@
 import Reveal from "./Reveal.jsx";
 import { useApp } from "../context/AppContext.jsx";
+import { useHomeContent } from "../hooks/useHomeContent.js";
+import { homeText } from "../lib/homeContent.js";
 
 const I = {
   memorize: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>,
@@ -10,34 +12,30 @@ const I = {
   paths: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 17l9 5 9-5"/></svg>,
 };
 
-const ITEMS = [
-  { icon: I.memorize, ar: "تحفيظ القرآن الكريم", en: "Quran memorization", arT: "مساراتٌ منهجيةٌ لحفظ كتاب الله كاملًا أو أجزاءٍ منه.", enT: "Structured paths to memorize the whole Quran or parts of it." },
-  { icon: I.recite, ar: "تصحيح التلاوة", en: "Recitation correction", arT: "ضبط الأداء القرآني وتصحيح المخارج والصفات.", enT: "Refining recitation and correcting articulation and attributes." },
-  { icon: I.review, ar: "مراجعة المحفوظ", en: "Revision of memorized", arT: "برامج مراجعةٍ مكثّفةٍ للمتقنين لتثبيت الحفظ.", enT: "Intensive revision programs to firmly retain what's memorized." },
-  { icon: I.tajweed, ar: "أحكام التجويد", en: "Tajweed rules", arT: "دروسٌ نظريةٌ وتطبيقيةٌ في علم التجويد.", enT: "Theoretical and practical lessons in the science of tajweed." },
-  { icon: I.beginner, ar: "برامج المبتدئين", en: "Beginners' programs", arT: "تأسيسٌ صحيحٌ في القراءة من الصفر (القاعدة النورانية).", enT: "A solid reading foundation from scratch (Al-Qaida Al-Nooraniyah)." },
-  { icon: I.paths, ar: "المسارات التعليمية", en: "Learning tracks", arT: "مساراتٌ تناسب مختلف الأعمار والمستويات.", enT: "Tracks suited to all ages and levels." },
-];
+const ICONS = [I.memorize, I.recite, I.review, I.tajweed, I.beginner, I.paths];
 
 export default function Offerings() {
   const { lang } = useApp();
   const en = lang === "en";
+  const home = useHomeContent();
+  const p = home.programs || {};
+  const items = Array.isArray(p.items) ? p.items : [];
 
   return (
     <section id="programs" className="section offer">
       <div className="container">
         <Reveal className="section__head section__head--center offer__head">
-          <h2 className="section__title">{en ? "What we offer" : "ماذا نقدّم"}</h2>
+          <h2 className="section__title">{homeText("programs", "title", en, home)}</h2>
           <div className="offer__divider"><span>۝</span></div>
         </Reveal>
         <div className="cards">
-          {ITEMS.map((it) => (
-            <Reveal as="article" className="card offer__card" key={it.en}>
+          {items.map((it, i) => (
+            <Reveal as="article" className="card offer__card" key={it.id || it.en || i}>
               <div className="offer__card-head">
-                <div className="offer__icon">{it.icon}</div>
-                <h3 className="offer__title">{en ? it.en : it.ar}</h3>
+                <div className="offer__icon">{ICONS[i % ICONS.length]}</div>
+                <h3 className="offer__title">{en ? (it.en || it.ar) : it.ar}</h3>
               </div>
-              <p className="offer__text">{en ? it.enT : it.arT}</p>
+              <p className="offer__text">{en ? (it.enT || it.arT) : it.arT}</p>
             </Reveal>
           ))}
         </div>

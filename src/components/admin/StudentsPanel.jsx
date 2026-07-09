@@ -4,6 +4,10 @@ import Cloud, { cloudOn } from "../../lib/cloud.js";
 import { loadMessages } from "../../lib/data.js";
 import { issueCertificate } from "../../lib/certificate.js";
 import CertModal, { certDefaults, buildCertOpts } from "./CertModal.jsx";
+import { fmtNum, fmtPct, fmtScore } from "../../lib/format.js";
+import { totalJuzFromEntries } from "../../lib/progressStats.js";
+import { StudentProgressCharts, TeacherProgressOverview } from "../ProgressCharts.jsx";
+import SubjectGradesSection, { CohortGradesOverview } from "../SubjectGradesSection.jsx";
 
 const afterWrite = (fn) => setTimeout(fn, 1100);
 const todayISO = () => new Date().toISOString().slice(0, 10);
@@ -29,7 +33,12 @@ function fmtDT(d) {
   catch (e) { return d; }
 }
 
-export default function StudentsPanel({ students, progress, tasks, exams, reloadProgress, reloadTasks, reloadExams, toast }) {
+export default function StudentsPanel({
+  students, progress, tasks, exams, subjects, subjectGrades,
+  reloadProgress, reloadTasks, reloadExams, reloadSubjectGrades,
+  toast, showCohortChart = false, showGradesCohort = false,
+  editorName = "", isAdmin = false,
+}) {
   const [selId, setSelId] = useState(students[0]?.id || "");
   const [avatarV, setAvatarV] = useState(0);
   const student = students.find((s) => s.id === selId) || null;
@@ -38,6 +47,7 @@ export default function StudentsPanel({ students, progress, tasks, exams, reload
   const myTasks = useMemo(() => tasks.filter((t) => t.studentId === selId), [tasks, selId]);
   const myExams = useMemo(() => exams.filter((x) => x.studentId === selId), [exams, selId]);
   const percent = Store.progressPercent(myProgress);
+  const totalJuz = useMemo(() => totalJuzFromEntries(myProgress), [myProgress]);
 
   const [messages, setMessages] = useState([]);
   const [reply, setReply] = useState("");
@@ -169,6 +179,19 @@ export default function StudentsPanel({ students, progress, tasks, exams, reload
         </div>
       </div>
 
+      {showCohortChart && students.length > 0 && (
+        <TeacherProgressOverview
+          students={students}
+          allProgress={progress}
+          title="مقارنة إنجاز الطلاب"
+          subtitlePrefix="نسب الإنجاز لجميع الطلاب"
+        />
+      )}
+
+      {showGradesCohort && students.length > 0 && subjects?.length > 0 && (
+        <CohortGradesOverview students={students} subjects={subjects} grades={subjectGrades || []} />
+      )}
+
       {!student ? (
         <div className="admin-card"><p className="schedule__empty">لا يوجد طالب محدد. اختر طالبًا من القائمة بالأعلى.</p></div>
       ) : (
@@ -184,14 +207,34 @@ export default function StudentsPanel({ students, progress, tasks, exams, reload
               </div>
               <div className="stu-head__info">
                 <h2>{student.name}</h2>
-                <p className="muted">{student.program} · المشرف: {student.supervisor || "—"}</p>
+                <p className="muted">{student.program} · المعلّم: {student.supervisor || "—"}</p>
                 <div className="stu-progress">
                   <div className="stu-progress__bar"><span style={{ width: percent + "%" }} /></div>
-                  <b>{percent}%</b>
+                  <b>{fmtPct(percent)}</b>
                 </div>
               </div>
               <button className="btn btn--gold btn--sm" onClick={openCertForm}>🏅 إصدار شهادة</button>
             </div>
+          </div>
+
+          <div className="admin-card">
+            <h2>مخططات الإنجاز</h2>
+            <p className="muted">رسوم بيانية لنسبة إنجاز الطالب وتطوّره عبر الجلسات.</p>
+            <StudentProgressCharts progress={myProgress} percent={percent} totalJuz={totalJuz} />
+          </div>
+
+          <div className="admin-card">
+            <h2>الدرجات والدورات</h2>
+            <p className="muted">درجات المواد من 100 ونسب إنجاز الدورات (التجويد، الدروس، …) — يُدخلها المعلّم المسؤول.</p>
+            <SubjectGradesSection
+              student={student}
+              subjects={subjects || []}
+              grades={subjectGrades || []}
+              reload={reloadSubjectGrades}
+              toast={toast}
+              editorName={editorName}
+              isAdmin={isAdmin}
+            />
           </div>
 
           {/* ---- progress ---- */}
@@ -202,7 +245,7 @@ export default function StudentsPanel({ students, progress, tasks, exams, reload
               <div className="field"><label>التاريخ</label><input type="date" value={pForm.date} onChange={(e) => setPForm({ ...pForm, date: e.target.value })} /></div>
               <div className="field"><label>عدد الأجزاء المنجزة (اختياري)</label><input type="number" min="0" max="30" step="0.25" placeholder="مثال: 1" value={pForm.juz} onChange={(e) => setPForm({ ...pForm, juz: e.target.value })} /></div>
               <div className="field field--full"><label>ما الذي أُنجز؟</label><input type="text" placeholder="مثال: تسميع الجزء الأول / سورة البقرة" value={pForm.title} onChange={(e) => setPForm({ ...pForm, title: e.target.value })} required /></div>
-              <div className="field field--full"><label>ملاحظة المشرف (اختياري)</label><input type="text" placeholder="ملاحظة عن الأداء" value={pForm.note} onChange={(e) => setPForm({ ...pForm, note: e.target.value })} /></div>
+              <div className="field field--full"><label>ملاحظة المعلّم (اختياري)</label><input type="text" placeholder="ملاحظة عن الأداء" value={pForm.note} onChange={(e) => setPForm({ ...pForm, note: e.target.value })} /></div>
               <button type="submit" className="btn btn--gold btn--sm">إضافة إنجاز</button>
             </form>
             <div className="admin-table-wrap" style={{ marginTop: 16 }}>
@@ -276,7 +319,7 @@ export default function StudentsPanel({ students, progress, tasks, exams, reload
                     <tr key={x.id}>
                       <td>{fmtD(x.date)}</td>
                       <td>{x.title}</td>
-                      <td>{x.score === "" || x.score == null ? "—" : `${x.score} / ${x.max || 100}`}</td>
+                      <td>{fmtScore(x.score, x.max || 100)}</td>
                       <td>{x.note || "—"}</td>
                       <td><button className="icon-btn" title="حذف" onClick={() => removeExam(x.id)}>✕</button></td>
                     </tr>
@@ -296,7 +339,7 @@ export default function StudentsPanel({ students, progress, tasks, exams, reload
               ) : myMessages.map((m) => (
                 <div className={"msg msg--" + (m.from === "supervisor" ? "me" : "sup")} key={m.id}>
                   <div className="msg__bubble">
-                    <span className="msg__who">{m.from === "supervisor" ? "المشرف" : student.name}</span>
+                    <span className="msg__who">{m.from === "supervisor" ? "المعلّم" : student.name}</span>
                     <p>{m.text}</p>
                     <span className="msg__time">{fmtDT(m.date)}</span>
                   </div>

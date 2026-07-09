@@ -66,7 +66,7 @@ const HonorCertificate = forwardRef(function HonorCertificate({ honor, settings,
       <div className="hcert__inner">
         <h3 className="hcert__title">شهادة شكر وتقدير</h3>
         <p className="hcert__congrat">تهنّئ {academy}</p>
-        <p className="hcert__name"><span className="hcert__word">{titleWord} /</span> {h.name || "—"}</p>
+        <p className="hcert__name"><span className="hcert__word">{titleWord}:</span> {h.name || "—"}</p>
         {h.program && <p className="hcert__prog">{h.program}</p>}
         <p className="hcert__body">{h.body || ""}</p>
         {h.date && <p className="hcert__date">{h.date}</p>}

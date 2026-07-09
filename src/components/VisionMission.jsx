@@ -1,5 +1,7 @@
 import Reveal from "./Reveal.jsx";
 import { useApp } from "../context/AppContext.jsx";
+import { useHomeContent } from "../hooks/useHomeContent.js";
+import { homeText } from "../lib/homeContent.js";
 
 const ICONS = {
   vision: (
@@ -19,42 +21,28 @@ const ICONS = {
   ),
 };
 
-export default function VisionMission({ settings = {} }) {
+const ICON_BY_ID = { vision: ICONS.vision, mission: ICONS.mission, goals: ICONS.goals };
+
+export default function VisionMission() {
   const { lang } = useApp();
   const en = lang === "en";
-  const name = en ? "Al-Israa Global Quran Academy" : (settings.academyName || "مقرأة الإسراء العالمية");
-
-  const CARDS = [
-    {
-      key: "vision", icon: ICONS.vision, ar: "الرؤية", enT: "Vision",
-      arBody: `أن تكون ${settings.academyName || "مقرأة الإسراء العالمية"} منصةً رائدةً في تعليم القرآن الكريم عن بُعد، تُسهم في نشر كتاب الله وإتقانه والعمل به.`,
-      enBody: `For ${name} to be a leading platform in teaching the Quran remotely, contributing to spreading the Book of Allah, mastering it, and acting upon it.`,
-    },
-    {
-      key: "mission", icon: ICONS.mission, ar: "الرسالة", enT: "Mission",
-      arBody: "تقديم تعليمٍ قرآنيٍّ إلكترونيٍّ متميّزٍ وآمن، يراعي الضوابط الشرعية والتربوية، ويُيسّر تعلّم القرآن الكريم لجميع الفئات.",
-      enBody: "Providing distinguished, safe online Quran education that observes Shariah and educational standards, easing Quran learning for everyone.",
-    },
-    {
-      key: "goals", icon: ICONS.goals, ar: "الأهداف", enT: "Goals",
-      arBody: "تمكين أفراد المجتمع من تعلّم القرآن الكريم تلاوةً وحفظًا وإتقانًا، وتيسير التعليم القرآني عن بُعد، وإعداد جيلٍ متّصلٍ بكتاب الله.",
-      enBody: "Empowering people to learn the Quran in recitation, memorization, and mastery, easing remote learning, and raising a generation connected to the Book of Allah.",
-    },
-  ];
+  const home = useHomeContent();
+  const v = home.vision || {};
+  const cards = Array.isArray(v.cards) ? v.cards : [];
 
   return (
     <section id="vision" className="section vmgoals">
       <div className="container">
         <Reveal className="section__head section__head--center">
-          <h2 className="section__title">{en ? "Vision, Mission & Goals" : "الرؤية والرسالة والأهداف"}</h2>
+          <h2 className="section__title">{homeText("vision", "title", en, home)}</h2>
           <div className="vmgoals__divider"><span>۝</span></div>
         </Reveal>
         <div className="cards vmgoals__cards">
-          {CARDS.map((c) => (
-            <Reveal as="article" className="card vmgoals__card" key={c.key}>
-              <div className="vmgoals__icon">{c.icon}</div>
-              <h3 className="card__title">{en ? c.enT : c.ar}</h3>
-              <p className="card__text">{en ? c.enBody : c.arBody}</p>
+          {cards.map((c) => (
+            <Reveal as="article" className="card vmgoals__card" key={c.id || c.titleAr}>
+              <div className="vmgoals__icon">{ICON_BY_ID[c.id] || ICONS.vision}</div>
+              <h3 className="card__title">{en ? (c.titleEn || c.titleAr) : c.titleAr}</h3>
+              <p className="card__text">{en ? (c.bodyEn || c.bodyAr) : c.bodyAr}</p>
             </Reveal>
           ))}
         </div>

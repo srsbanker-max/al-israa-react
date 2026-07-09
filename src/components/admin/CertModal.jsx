@@ -11,7 +11,7 @@ export function certDefaults(s = Store.getSettings()) {
     achievementLabel: s.certAchievementLabel ?? "قد أتمَّ وسردَ الجزء:",
     gradeLabel: s.certGradeLabel ?? "بتقديرٍ:",
     bodyText: s.certBodyText ?? "",
-    signLabel: s.certSignLabel ?? "المشرف/ة:",
+    signLabel: s.certSignLabel ?? "المعلّم/ة:",
     sealLabel: s.certSealLabel ?? "الختم:",
   };
 }
@@ -58,7 +58,7 @@ export default function CertModal({ form, setForm, onSubmit, onClose, title = "�
           <div className="field"><label>المنطقة / الدولة</label><input type="text" placeholder="مثال: فلسطين - الخليل" value={form.region} onChange={set("region")} /></div>
           <div className="field"><label>التقدير</label><input type="text" placeholder="ممتاز" value={form.grade} onChange={set("grade")} /></div>
           <div className="field field--full"><label>الجزء المسرود</label><input type="text" placeholder="مثال: التاسع والعشرون والثلاثون" value={form.juzText} onChange={set("juzText")} /></div>
-          <div className="field field--full"><label>المشرف/ة</label><input type="text" value={form.supervisor} onChange={set("supervisor")} /></div>
+          <div className="field field--full"><label>المعلّم/ة</label><input type="text" value={form.supervisor} onChange={set("supervisor")} /></div>
           <div className="field field--full"><label>التاريخ الهجري (يوم / شهر / سنة)</label>
             <div className="cert-date">
               <input type="text" value={form.hd} onChange={set("hd")} placeholder="يوم" />

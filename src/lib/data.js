@@ -45,6 +45,24 @@ export async function loadBlog() {
 export async function loadHonors() {
   return loadList("honors", () => Store.getHonors(), { fallbackIfEmpty: true });
 }
+export async function loadMedia() {
+  return loadList("media", () => Store.getMedia(), { fallbackIfEmpty: true });
+}
+export async function loadLibrary() {
+  return loadList("library", () => Store.getLibrary(), { fallbackIfEmpty: true });
+}
+export async function loadSubjects() {
+  return loadList("subjects", () => Store.getSubjects(), { fallbackIfEmpty: true });
+}
+export async function loadSubjectGrades() {
+  return loadList("subjectGrades", () => Store.getSubjectGrades());
+}
+export async function loadFees() {
+  return loadList("fees", () => Store.getFees());
+}
+export async function loadHomeContent() {
+  return Store.getHomeContent();
+}
 export async function loadRegistrations() {
   return loadList("registrations", () => (Store.getRegistrations ? Store.getRegistrations() : []));
 }
@@ -61,7 +79,7 @@ export async function lookupSupervisor(q) {
     const ph = String(s.phone || "").replace(/\D/g, "");
     return (nm && nm === ql) || (qd && ph && ph === qd) || (nm && ql.length > 2 && nm.includes(ql));
   });
-  return hit ? { id: hit.id || "", name: hit.name || "", phone: hit.phone || "", gender: hit.gender || "" } : null;
+  return hit ? { id: hit.id || "", name: hit.name || "", phone: hit.phone || "", gender: hit.gender || "", role: hit.role || "" } : null;
 }
 
 export async function lookupUser(q) {

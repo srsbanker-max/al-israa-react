@@ -1,5 +1,7 @@
 import { Link } from "react-router-dom";
 import { useApp } from "../context/AppContext.jsx";
+import { useHomeContent } from "../hooks/useHomeContent.js";
+import { homeText } from "../lib/homeContent.js";
 
 const COLS = [
   {
@@ -25,7 +27,7 @@ const COLS = [
     ar: "المحتوى", en: "Content",
     links: [
       { href: "#media", ar: "المركز الإعلامي", en: "Media center" },
-      { href: "#blog", ar: "المدوّنات", en: "Blog" },
+      { href: "#blog", ar: "المدوّنة", en: "Blog" },
       { href: "#library", ar: "المكتبة", en: "Library" },
       { href: "#links", ar: "روابط إسلامية مهمة", en: "Islamic links" },
     ],
@@ -36,6 +38,7 @@ const COLS = [
       { href: "#faq", ar: "الأسئلة الشائعة", en: "FAQ" },
       { href: "#rules", ar: "النظام الداخلي", en: "Bylaws" },
       { href: "#policies", ar: "اللوائح والسياسات", en: "Policies" },
+      { href: "#privacy", ar: "سياسة الخصوصية", en: "Privacy" },
       { href: "#register", ar: "سجّل الآن", en: "Register" },
       { href: "#contact", ar: "تواصل معنا", en: "Contact us" },
       { to: "/me", ar: "حسابي", en: "My account" },
@@ -46,7 +49,8 @@ const COLS = [
 export default function Footer({ settings }) {
   const { lang } = useApp();
   const en = lang === "en";
-  const name = en ? "Al-Israa Global Quran Academy" : settings.academyName;
+  const home = useHomeContent();
+  const name = en ? (home.hero?.titleEn || "Al-Israa Global Quran Academy") : settings.academyName;
 
   return (
     <footer className="footer">
@@ -54,11 +58,7 @@ export default function Footer({ settings }) {
         <div className="footer__brand">
           <img src="/assets/logo.png" alt={name} />
           <span className="footer__brand-name">{name}</span>
-          <p className="footer__brand-desc">
-            {en
-              ? "A global Quran academy connecting hearts to the Book of Allah — authentic transmission, certified teachers, and modern online learning."
-              : "مقرأةٌ عالميةٌ تصل القلوب بكتاب الله — تلقٍّ أصيل، ومعلّمون مجازون، وتعلّمٌ عصريٌّ عن بُعد."}
-          </p>
+          <p className="footer__brand-desc">{homeText("footer", "desc", en, home)}</p>
         </div>
 
         <nav className="footer__cols">

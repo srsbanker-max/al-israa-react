@@ -2,10 +2,13 @@ import { useEffect, useState } from "react";
 import Reveal from "./Reveal.jsx";
 import { loadManagement } from "../lib/data.js";
 import { useApp } from "../context/AppContext.jsx";
+import { useHomeContent } from "../hooks/useHomeContent.js";
+import { homeText } from "../lib/homeContent.js";
 
-export default function Management({ settings }) {
+export default function Management() {
   const { lang } = useApp();
   const en = lang === "en";
+  const home = useHomeContent();
   const [data, setData] = useState([]);
   const [loaded, setLoaded] = useState(false);
 
@@ -19,9 +22,9 @@ export default function Management({ settings }) {
     <section id="management" className="section management">
       <div className="container">
         <Reveal className="section__head">
-          <span className="eyebrow">{en ? "The team" : settings.mgmtEyebrow}</span>
-          <h2 className="section__title">{en ? "Academy management" : settings.mgmtTitle}</h2>
-          <p className="section__lead">{en ? "The management team overseeing the workflow and teaching quality at Al-Israa Global Quran Academy." : settings.mgmtSubtitle}</p>
+          <span className="eyebrow">{homeText("management", "eyebrow", en, home)}</span>
+          <h2 className="section__title">{homeText("management", "title", en, home)}</h2>
+          <p className="section__lead">{homeText("management", "subtitle", en, home)}</p>
         </Reveal>
         <div className="teachers__grid">
           {loaded && !data.length && (

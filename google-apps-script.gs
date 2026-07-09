@@ -63,6 +63,10 @@ function doGet(e) {
       out = { ok: true, data: getRows(SHEETS.live, LIVE_COLS) };
     } else if (type === 'lookup') {
       out = lookupReg(p.q);
+    } else if (type === 'visitor_count') {
+      out = { ok: true, count: getVisitorCount() };
+    } else if (type === 'chat') {
+      out = handleChat(p.q, p.lang, p.model, p.hist, p.ctx);
     } else { // bootstrap = public data
       out = { ok: true, schedule: getRows(SHEETS.sched, SCHED_COLS), management: getRows(SHEETS.mgmt, MGMT_COLS), supervisors: getRows(SHEETS.sup, SUP_COLS), live: getRows(SHEETS.live, LIVE_COLS) };
     }
@@ -93,6 +97,15 @@ function doPost(e) {
       updateById(SHEETS.task, TASK_COLS, body.id, { submission: body.submission || '', submittedAt: body.submittedAt || new Date().toISOString() });
       return reply(out, null);
     }
+    if (type === 'visitor_hit') {
+      out = incrementVisitor();
+      return reply(out, null);
+    }
+    if (type === 'chat_set_context') {
+      if (!auth(body.token)) return reply({ ok: false, error: 'auth' }, null);
+      visitorProps().setProperty('chat_context', String(body.context || '').slice(0, 45000));
+      return reply({ ok: true }, null);
+    }
     // ---- below require admin token ----
     if (!auth(body.token)) return reply({ ok: false, error: 'auth' }, null);
 
@@ -120,6 +133,9 @@ function doPost(e) {
       case 'live_update':     updateById(SHEETS.live, LIVE_COLS, body.id, body.patch); break;
       case 'live_remove':     removeById(SHEETS.live, LIVE_COLS, body.id); break;
       case 'live_set':        replaceAll(SHEETS.live, LIVE_COLS, body.data || []); break;
+      case 'visitor_set_base': setVisitorBase(body.value); break;
+      case 'visitor_reset':    resetVisitorCount(); break;
+      case 'openai_set_key':   setOpenAiKey(body.key); break;
       default: out = { ok: false, error: 'unknown type' };
     }
   } catch (err) {
@@ -130,6 +146,111 @@ function doPost(e) {
 
 /* ---------------- HELPERS ---------------- */
 function auth(token) { return token && String(token) === String(SECRET); }
+
+/* ---------------- VISITOR COUNTER ---------------- */
+function visitorProps() { return PropertiesService.getScriptProperties(); }
+
+function getVisitorCount() {
+  var props = visitorProps();
+  var base = parseInt(props.getProperty('visitor_base') || '0', 10) || 0;
+  var total = parseInt(props.getProperty('visitor_total') || '0', 10) || 0;
+  return base + total;
+}
+
+function incrementVisitor() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(5000);
+  try {
+    var props = visitorProps();
+    var total = (parseInt(props.getProperty('visitor_total') || '0', 10) || 0) + 1;
+    props.setProperty('visitor_total', String(total));
+    return { ok: true, count: getVisitorCount() };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function setVisitorBase(value) {
+  visitorProps().setProperty('visitor_base', String(Math.max(0, parseInt(value, 10) || 0)));
+}
+
+function resetVisitorCount() {
+  visitorProps().setProperty('visitor_total', '0');
+}
+
+function setOpenAiKey(key) {
+  visitorProps().setProperty('openai_api_key', String(key || '').trim());
+}
+
+function getOpenAiKey() {
+  return visitorProps().getProperty('openai_api_key') || '';
+}
+
+function handleChat(question, lang, model, histJson, ctxParam) {
+  var apiKey = getOpenAiKey();
+  if (!apiKey) return { ok: false, error: 'no_key' };
+  var q = String(question || '').trim();
+  if (!q) return { ok: false, error: 'empty' };
+
+  var storedCtx = visitorProps().getProperty('chat_context') || '';
+  var ctx = storedCtx || String(ctxParam || '');
+  var en = String(lang || 'ar') === 'en';
+  var system = buildChatSystemPrompt(en, ctx);
+
+  var messages = [{ role: 'system', content: system }];
+  try {
+    var hist = JSON.parse(histJson || '[]');
+    if (hist && hist.length) {
+      for (var i = 0; i < hist.length; i++) {
+        if (hist[i] && hist[i].role && hist[i].content) messages.push(hist[i]);
+      }
+    }
+  } catch (_) {}
+  messages.push({ role: 'user', content: q });
+
+  return callOpenAI(apiKey, model, messages);
+}
+
+function buildChatSystemPrompt(en, context) {
+  if (en) {
+    return 'You are the official assistant for Al-Israa Global Quran Academy website.\n' +
+      'STRICT RULES:\n' +
+      '- Answer ONLY about this academy and its website content.\n' +
+      '- Use ONLY the context below. Never invent facts.\n' +
+      '- Refuse unrelated topics politely and suggest WhatsApp or registration.\n' +
+      '- Keep answers concise (2-5 sentences). Respond in English.\n\nCONTEXT:\n' + context;
+  }
+  return 'أنت المساعد الرسمي لموقع مقرأة الإسراء العالمية.\n' +
+    'قواعد صارمة:\n' +
+    '- أجب فقط عن هذه المقرأة ومحتوى موقعها.\n' +
+    '- استخدم فقط السياق أدناه. لا تختلق معلومات.\n' +
+    '- ارفض المواضيع الخارجية بلطف ووجّه للتواصل.\n' +
+    '- أجوبة مختصرة (2-5 جمل). أجب بالعربية.\n\nالسياق:\n' + context;
+}
+
+function callOpenAI(apiKey, model, messages) {
+  try {
+    var resp = UrlFetchApp.fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'post',
+      contentType: 'application/json',
+      headers: { Authorization: 'Bearer ' + apiKey },
+      payload: JSON.stringify({
+        model: model || 'gpt-4o-mini',
+        messages: messages,
+        max_tokens: 450,
+        temperature: 0.3
+      }),
+      muteHttpExceptions: true
+    });
+    var data = JSON.parse(resp.getContentText());
+    if (data.error) return { ok: false, error: data.error.message || 'openai' };
+    var text = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+    if (!text) return { ok: false, error: 'empty' };
+    return { ok: true, text: String(text).trim() };
+  } catch (err) {
+    return { ok: false, error: String(err) };
+  }
+}
 
 function reply(obj, callback) {
   var json = JSON.stringify(obj);

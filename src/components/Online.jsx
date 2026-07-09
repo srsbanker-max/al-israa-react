@@ -2,14 +2,11 @@ import { useEffect, useState } from "react";
 import Reveal from "./Reveal.jsx";
 import Store from "../lib/store.js";
 import { loadLiveSessions } from "../lib/data.js";
+import { studentLiveSessions } from "../lib/calendar.js";
 import { useApp } from "../context/AppContext.jsx";
-
-const FEATURES = [
-  { h: "جلسات مباشرة فردية", hEn: "Live one-on-one sessions", p: "تركيزٌ كاملٌ على الطالب لتحقيق أسرع تقدّم.", pEn: "Full focus on the student for the fastest progress." },
-  { h: "مواعيد مرنة", hEn: "Flexible timing", p: "اختر الأوقات التي تناسب جدولك من أي مكان.", pEn: "Choose times that fit your schedule from anywhere." },
-  { h: "متابعة وتقارير", hEn: "Follow-up & reports", p: "تقارير دوريّة توثّق مستواك وتطوّرك أولًا بأول.", pEn: "Periodic reports that document your level and progress." },
-  { h: "منصة آمنة وسهلة", hEn: "Safe & easy platform", p: "تجربةٌ سلسةٌ على الحاسوب والجوال دون تعقيد.", pEn: "A smooth experience on desktop and mobile, hassle-free." },
-];
+import { fmtNum } from "../lib/format.js";
+import { useHomeContent } from "../hooks/useHomeContent.js";
+import { homeText } from "../lib/homeContent.js";
 
 // واتساب: حوّل رقم الهاتف إلى رابط wa.me إن لم يكن الرابط مكتملًا.
 function normalizeLink(raw) {
@@ -24,7 +21,7 @@ function normalizeLink(raw) {
 const isWhatsapp = (url) => /wa\.me|whatsapp/i.test(url);
 const isZoom = (url) => /zoom\.us|zoom\.com/i.test(url);
 
-function DeviceCard({ session, settings, multi }) {
+function DeviceCard({ session, settings, multi, liveBadge }) {
   const link = normalizeLink(session.link || settings.liveLink);
   const label = (settings.liveLabel || "").trim() || "انضم للحلقة المباشرة";
   const note = (settings.liveNote || "").trim();
@@ -40,7 +37,7 @@ function DeviceCard({ session, settings, multi }) {
         <div className="device__bar"><span /><span /><span /></div>
         <div className="device__screen">
           <img src="/assets/logo.png" alt="" className="device__logo" />
-          <div className="device__live"><span className="dot" /> حلقة مباشرة الآن</div>
+          <div className="device__live"><span className="dot" /> {liveBadge}</div>
           {time && <div className="device__time">🕒 {time}</div>}
           {title && <div className="device__title">{title}</div>}
           {topic && <div className="device__topic">{topic}</div>}
@@ -58,7 +55,7 @@ function DeviceCard({ session, settings, multi }) {
           </>
         ) : (
           <p className="live-join__note live-join__note--muted">
-            سيظهر هنا رابط الانضمام للحلقة المباشرة (زووم / واتساب) فور إضافته من لوحة الإدارة.
+            سيظهر هنا رابط الانضمام للحلقة المباشرة (زووم أو واتساب) فور إضافته من لوحة الإدارة.
           </p>
         )}
       </div>
@@ -69,47 +66,75 @@ function DeviceCard({ session, settings, multi }) {
 export default function Online({ settings }) {
   const { me, lang } = useApp();
   const en = lang === "en";
+  const home = useHomeContent();
+  const o = home.online || {};
+  const features = Array.isArray(o.features) ? o.features : [];
   const s = settings || Store.getSettings();
   const [live, setLive] = useState([]);
 
   useEffect(() => {
     let alive = true;
-    loadLiveSessions().then((d) => { if (alive) setLive(Array.isArray(d) ? d : []); });
-    return () => { alive = false; };
+    const refresh = () => loadLiveSessions().then((d) => { if (alive) setLive(Array.isArray(d) ? d : []); });
+    refresh();
+    const onFocus = () => refresh();
+    const onStorage = (e) => { if (e.key === Store.KEYS.live || e.key === Store.KEYS.schedule) refresh(); };
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("storage", onStorage);
+    const t = setInterval(refresh, 30000);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("storage", onStorage);
+      clearInterval(t);
+    };
   }, []);
 
-  // إخفاء حلقات الجنس المخالف عن المستخدم المسجَّل (للزائر تظهر الكل).
-  const visibleLive = live.filter((e) => !me || !me.gender || !e.gender || e.gender === me.gender);
+  const genderOk = (e) => !me || !me.gender || !e.gender || e.gender === me.gender;
+  const visibleLive = live.filter(genderOk);
+  const teacherLive = me && me.supervisor
+    ? studentLiveSessions(live, { supervisor: me.supervisor, gender: me.gender })
+    : [];
+  const displayLive = me && me.supervisor ? teacherLive : visibleLive;
 
-  // إن لم يضِف المدير حلقات، نعرض بطاقة واحدة من الإعدادات (قابلة للتعديل).
-  const sessions = visibleLive.length
-    ? visibleLive
-    : [{ id: "default", title: s.liveTitle, topic: s.liveTopic, teacher: s.liveTeacher, link: s.liveLink }];
+  // إن لم يضِف المدير/المعلّم حلقات، نعرض بطاقة واحدة من الإعدادات (للزائر أو طالب بلا معلّم معيّن).
+  const sessions = displayLive.length
+    ? displayLive
+    : (me && me.supervisor
+      ? []
+      : [{ id: "default", title: s.liveTitle, topic: s.liveTopic, teacher: s.liveTeacher, link: s.liveLink }]);
   const multi = sessions.length > 1;
 
   return (
     <section id="online" className="section online">
       <div className="container online__grid">
         <Reveal className="online__content">
-          <span className="eyebrow">{en ? "Online learning" : "التعلّم عن بُعد"}</span>
-          <h2 className="section__title">{en ? "Your Quran circles wherever you are" : "حلقاتك القرآنية أينما كنت"}</h2>
-          <p className="section__lead">{en ? "An integrated platform for live, face-to-face learning with your teacher, in high quality and with flexible timing." : "منصّةٌ متكاملةٌ تتيح لك التعلّم المباشر مع معلّمك وجهًا لوجه، بجودةٍ عاليةٍ ومرونةٍ في المواعيد."}</p>
+          <span className="eyebrow">{homeText("online", "eyebrow", en, home)}</span>
+          <h2 className="section__title">{homeText("online", "title", en, home)}</h2>
+          <p className="section__lead">{homeText("online", "lead", en, home)}</p>
           <div className="features">
-            {FEATURES.map((f) => (
-              <div className="feature" key={f.h}>
+            {features.map((f) => (
+              <div className="feature" key={f.id || f.h}>
                 <span className="feature__dot" />
-                <div><h4>{en ? f.hEn : f.h}</h4><p>{en ? f.pEn : f.p}</p></div>
+                <div><h4>{en ? (f.hEn || f.h) : f.h}</h4><p>{en ? (f.pEn || f.p) : f.p}</p></div>
               </div>
             ))}
           </div>
         </Reveal>
         <Reveal className="online__visual">
-          {multi && <h3 className="online__lives-title">{(en ? "Live sessions" : "الحلقات المباشرة") + " (" + sessions.length + ")"}</h3>}
-          <div className={"online__lives" + (multi ? " is-multi" : "")}>
-            {sessions.map((session) => (
-              <DeviceCard key={session.id} session={session} settings={s} multi={multi} />
-            ))}
-          </div>
+          {multi && <h3 className="online__lives-title">{homeText("online", "livesTitle", en, home) + " (" + fmtNum(sessions.length, en) + ")"}</h3>}
+          {!sessions.length ? (
+            <p className="live-join__note live-join__note--muted">
+              {me && me.supervisor
+                ? (en ? "Your teacher's live sessions will appear here once added." : "ستظهر هنا لقاءات معلّمك فور إضافتها.")
+                : (en ? "Live sessions will appear here soon." : "ستظهر الحلقات المباشرة هنا قريبًا.")}
+            </p>
+          ) : (
+            <div className={"online__lives" + (multi ? " is-multi" : "")}>
+              {sessions.map((session) => (
+                <DeviceCard key={session.id} session={session} settings={s} multi={multi} liveBadge={homeText("online", "liveBadge", en, home)} />
+              ))}
+            </div>
+          )}
         </Reveal>
       </div>
     </section>

@@ -20,12 +20,23 @@ export function parseHM(t) {
   return [h || 0, m || 0];
 }
 
-export function fmtTime(t) {
+export function fmtTime(t, en = false) {
   if (!t) return "";
   const [h, m] = parseHM(t);
-  const period = h < 12 ? "صباحًا" : "مساءً";
   const h12 = ((h + 11) % 12) + 1;
-  return `${h12}:${String(m).padStart(2, "0")} ${period}`;
+  const mm = String(m).padStart(2, "0");
+  if (en) {
+    const period = h < 12 ? "AM" : "PM";
+    return `${h12}:${mm} ${period}`;
+  }
+  const period = h < 12 ? "صباحًا" : "مساءً";
+  return `${h12}:${mm} ${period}`;
+}
+
+const TYPE_EN = { recite: "Recitation", lesson: "Lesson", exam: "Exam", memorize: "Memorization" };
+export function typeLabel(t, en = false) {
+  if (en) return TYPE_EN[t] || t || "Session";
+  return TYPE_LABEL(t);
 }
 
 export function nextOccurrence(dayName, time) {
@@ -94,11 +105,42 @@ export function gcalLink(e) {
   return "https://calendar.google.com/calendar/render?" + params.toString();
 }
 
-export function mySessions(schedule, program) {
-  return schedule.filter((e) => {
+export function isGeneralProgram(p) {
+  const v = (p || "").trim();
+  return !v || v === "عام" || v === "للجميع";
+}
+
+/** مواعيد الطالب: حلقات معلّمه/معلّمتها + المواعيد العامة لبرنامجه */
+export function studentSessions(schedule, { program, supervisor, gender } = {}) {
+  const prog = (program || "").trim();
+  const sup = (supervisor || "").trim();
+
+  return (schedule || []).filter((e) => {
+    if (gender && e.gender && e.gender !== gender) return false;
+    const teacher = (e.teacher || "").trim();
     const p = (e.program || "").trim();
-    return !p || p === "عام" || p === "للجميع" || p === program;
-  }).sort((a, b) => (Store.DAYS.indexOf(a.day) - Store.DAYS.indexOf(b.day)) || a.time.localeCompare(b.time));
+
+    if (sup && teacher) return teacher === sup;
+    if (sup && !teacher) return isGeneralProgram(p) || p === prog;
+    if (!sup && teacher) return isGeneralProgram(p) || !prog || p === prog;
+    return isGeneralProgram(p) || !prog || p === prog;
+  }).sort((a, b) => (Store.DAYS.indexOf(a.day) - Store.DAYS.indexOf(b.day)) || String(a.time).localeCompare(String(b.time)));
+}
+
+export function mySessions(schedule, program, supervisor) {
+  return studentSessions(schedule, { program, supervisor });
+}
+
+/** حلقات مباشرة مرتبطة بمعلّم الطالب */
+export function studentLiveSessions(live, { supervisor, gender } = {}) {
+  const sup = (supervisor || "").trim();
+  return (live || []).filter((e) => {
+    if (gender && e.gender && e.gender !== gender) return false;
+    const teacher = (e.teacher || "").trim();
+    if (sup && teacher) return teacher === sup;
+    if (sup && !teacher) return false;
+    return true;
+  });
 }
 
 export function relWhen(d) {

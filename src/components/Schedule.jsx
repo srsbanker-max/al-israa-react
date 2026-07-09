@@ -2,24 +2,35 @@ import { useEffect, useMemo, useState } from "react";
 import Reveal from "./Reveal.jsx";
 import Store from "../lib/store.js";
 import { loadSchedule } from "../lib/data.js";
-import { fmtTime, TYPE_LABEL, TYPE_CLASS, mySessions, downloadICS } from "../lib/calendar.js";
+import { fmtTime, TYPE_CLASS, typeLabel, studentSessions, downloadICS } from "../lib/calendar.js";
+import { fmtNum } from "../lib/format.js";
 import { useApp } from "../context/AppContext.jsx";
+import { useHomeContent } from "../hooks/useHomeContent.js";
+import { homeText } from "../lib/homeContent.js";
 
 export default function Schedule() {
   const { me, lang } = useApp();
   const en = lang === "en";
+  const home = useHomeContent();
   const [data, setData] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [active, setActive] = useState(null);
 
   useEffect(() => {
     let alive = true;
-    loadSchedule().then((d) => {
-      if (!alive) return;
-      setData(d);
-      setLoaded(true);
-    });
-    return () => { alive = false; };
+    const refresh = () => loadSchedule().then((d) => { if (alive) { setData(d); setLoaded(true); } });
+    refresh();
+    const onFocus = () => refresh();
+    const onStorage = (e) => { if (e.key === Store.KEYS.schedule) refresh(); };
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("storage", onStorage);
+    const t = setInterval(refresh, 30000);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("storage", onStorage);
+      clearInterval(t);
+    };
   }, []);
 
   // إخفاء حلقات الجنس المخالف عن المستخدم المسجَّل (للزائر تظهر الكل).
@@ -43,7 +54,7 @@ export default function Schedule() {
   );
 
   const mine = useMemo(
-    () => (me && me.program ? mySessions(visible, me.program) : []),
+    () => (me ? studentSessions(visible, { program: me.program, supervisor: me.supervisor, gender: me.gender }) : []),
     [visible, me]
   );
 
@@ -51,16 +62,15 @@ export default function Schedule() {
     <section id="schedule" className="section schedule">
       <div className="container">
         <Reveal className="section__head">
-          <span className="eyebrow">{en ? "Schedule" : "المواعيد"}</span>
-          <h2 className="section__title">{en ? "Recitation & lessons schedule" : "جدول التسميع والدروس"}</h2>
-          <p className="section__lead">{en ? "Follow the weekly recitation circles and lessons and pick the day that suits you." : "تابع مواعيد حلقات التسميع والدروس الأسبوعية واختر اليوم المناسب لك."}</p>
+          <span className="eyebrow">{homeText("schedule", "eyebrow", en, home)}</span>
+          <h2 className="section__title">{homeText("schedule", "title", en, home)}</h2>
+          <p className="section__lead">{homeText("schedule", "lead", en, home)}</p>
         </Reveal>
 
-        {me && me.program && mine.length > 0 && (
+        {me && mine.length > 0 && (
           <Reveal className="sched-mine">
             <span>
-              {en ? <>You are enrolled in <strong>{me.program}</strong> — you have {mine.length} weekly session(s).</> : <>أنت مسجَّل في <strong>{me.program}</strong> — لديك {mine.length} موعد أسبوعي.</>}
-              {me.supervisor && <>{en ? <> · Supervisor: <strong>{me.supervisor}</strong></> : <> · مشرفك: <strong>{me.supervisor}</strong></>}</>}
+              {en ? <>You have {fmtNum(mine.length, true)} weekly session{mine.length === 1 ? "" : "s"} with your teacher{me.program ? <> in <strong>{me.program}</strong></> : null}.</> : <>لديك {fmtNum(mine.length)} موعد أسبوعي{me.supervisor ? <> مع معلّمك <strong>{me.supervisor}</strong></> : null}{me.program ? <> في <strong>{me.program}</strong></> : null}.</>}
             </span>
             <button
               type="button"
@@ -89,7 +99,7 @@ export default function Schedule() {
             <thead>
               <tr>
                 <th>{en ? "Time" : "الوقت"}</th>
-                <th>{en ? "Circle / Lesson" : "الحلقة / الدرس"}</th>
+                <th>{en ? "Circle / Lesson" : "الحلقة أو الدرس"}</th>
                 <th>{en ? "Type" : "النوع"}</th>
                 <th>{en ? "Teacher" : "المعلّم"}</th>
               </tr>
@@ -100,9 +110,9 @@ export default function Schedule() {
               ) : rows.length ? (
                 rows.map((e) => (
                   <tr key={e.id}>
-                    <td><strong>{fmtTime(e.time)}</strong></td>
+                    <td><strong>{fmtTime(e.time, en)}</strong></td>
                     <td>{e.title}</td>
-                    <td><span className={"sched-type sched-type--" + TYPE_CLASS(e.type)}>{TYPE_LABEL(e.type)}</span></td>
+                    <td><span className={"sched-type sched-type--" + TYPE_CLASS(e.type)}>{typeLabel(e.type, en)}</span></td>
                     <td>{e.teacher || "—"}</td>
                   </tr>
                 ))

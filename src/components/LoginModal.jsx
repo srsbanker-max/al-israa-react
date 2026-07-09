@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import Store from "../lib/store.js";
 import Cloud, { cloudOn } from "../lib/cloud.js";
@@ -18,12 +19,12 @@ export default function LoginModal({ onClose }) {
   const en = lang === "en";
   const navigate = useNavigate();
   const useSupa = supaOn();
-  const [mode, setMode] = useState("login");
+  const [mode, setMode] = useState(() => (window.location.hash === "#register" ? "register" : "login"));
   const [role, setRole] = useState("student");
   const [value, setValue] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [form, setForm] = useState({ name: "", gender: "", email: "", phone: "", program: "", notes: "" });
+  const [form, setForm] = useState({ name: "", gender: "", email: "", phone: "", program: "", notes: "", teacherRole: "" });
   const [error, setError] = useState("");
   const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -101,11 +102,11 @@ export default function LoginModal({ onClose }) {
       const sup = await lookupSupervisor(value);
       setBusy(false);
       if (sup && sup.name) {
-        login({ role: "teacher", id: sup.id, name: sup.name, phone: sup.phone || "", gender: sup.gender || "" });
+        login({ role: "teacher", id: sup.id, name: sup.name, phone: sup.phone || "", gender: sup.gender || "", teacherRole: sup.role || "" });
         toast((en ? "Welcome, " : "مرحبًا، ") + firstName(sup.name) + " 🌿");
         onClose(); navigate("/teacher");
       } else {
-        setError(en ? "No teacher/supervisor found." : "لم نجد معلّمًا/مشرفًا بهذه البيانات.");
+        setError(en ? "No teacher found." : "لم نجد معلّمًا/معلّمةً بهذه البيانات.");
       }
       return;
     }
@@ -129,10 +130,11 @@ export default function LoginModal({ onClose }) {
 
     if (role === "teacher") {
       if (!phone) { setError(en ? "Please enter your phone number." : "اكتب رقم هاتفك من فضلك."); return; }
-      const entry = { id: "sup" + Date.now(), name, phone, gender };
+      if (!form.teacherRole) { setError(en ? "Please choose your role." : "اختر دورك/مهمتك من فضلك."); return; }
+      const entry = { id: "sup" + Date.now(), name, phone, gender, role: form.teacherRole };
       if (cloudOn()) Cloud.admin("sup_add", { data: entry });
       Store.addSupervisor(entry);
-      login({ role: "teacher", id: entry.id, name, phone, gender });
+      login({ role: "teacher", id: entry.id, name, phone, gender, teacherRole: form.teacherRole });
       toast((en ? "Welcome, " : "مرحبًا، ") + firstName(name) + " 🌿");
       onClose(); navigate("/teacher");
       return;
@@ -178,7 +180,7 @@ export default function LoginModal({ onClose }) {
   const isReg = mode === "register";
   const isTeacher = role === "teacher";
 
-  return (
+  return createPortal(
     <div className="modal">
       <div className="modal__overlay" onClick={onClose} />
       <div className="modal__box" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
@@ -191,7 +193,7 @@ export default function LoginModal({ onClose }) {
             🎓 {en ? "Student" : "طالب"}
           </button>
           <button type="button" className={"role-tab" + (role === "teacher" ? " active" : "")} onClick={() => { setRole("teacher"); setError(""); }}>
-            👨‍🏫 {en ? "Teacher / Supervisor" : "معلّم / مشرف"}
+            👨‍🏫 {en ? "Teacher" : "معلّم / معلّمة"}
           </button>
         </div>
 
@@ -224,7 +226,7 @@ export default function LoginModal({ onClose }) {
                 <div className="field">
                   <label htmlFor="loginId">{isTeacher ? (en ? "Name or phone" : "الاسم أو رقم الهاتف") : (en ? "Email or phone" : "البريد الإلكتروني أو رقم الهاتف")}</label>
                   <input id="loginId" type="text" ref={inputRef} autoComplete="username" required
-                    placeholder={isTeacher ? (en ? "e.g. Sheikh Ahmad / 05xxxxxxxx" : "مثال: الشيخ أحمد / 05xxxxxxxx") : "example@mail.com أو 05xxxxxxxx"}
+                    placeholder={isTeacher ? (en ? "e.g. Sheikh Ahmad / 05xxxxxxxx" : "مثال: الشيخ أحمد أو 05xxxxxxxx") : (en ? "example@mail.com or 05xxxxxxxx" : "example@mail.com أو 05xxxxxxxx")}
                     value={value} onChange={(e) => setValue(e.target.value)} />
                 </div>
               </>
@@ -233,7 +235,7 @@ export default function LoginModal({ onClose }) {
             <>
               <p className="modal__sub">
                 {isTeacher
-                  ? (en ? "Register as a teacher/supervisor." : "سجّل كمعلّم/مشرف لإدارة طلابك.")
+                  ? (en ? "Register as a teacher." : "سجّل كمعلّم/معلّمة لإدارة طلابك.")
                   : (en ? "Create your student account." : "أنشئ حساب طالب لمتابعة إنجازك.")}
               </p>
               <div className="field">
@@ -242,19 +244,34 @@ export default function LoginModal({ onClose }) {
               </div>
               <div className="field">
                 <label htmlFor="rGender">{en ? "Gender" : "الجنس"}</label>
-                <select id="rGender" value={form.gender} onChange={setF("gender")}>
+                <select id="rGender" value={form.gender} onChange={(e) => {
+                  const gender = e.target.value;
+                  setForm((f) => {
+                    const roles = Store.getTeacherRoles(gender);
+                    return { ...f, gender, teacherRole: roles.includes(f.teacherRole) ? f.teacherRole : "" };
+                  });
+                }}>
                   <option value="">{en ? "Choose" : "اختر"}</option>
                   <option value="male">{en ? "Male" : "ذكر"}</option>
                   <option value="female">{en ? "Female" : "أنثى"}</option>
                 </select>
               </div>
+              {isTeacher && (
+                <div className="field">
+                  <label htmlFor="rTeacherRole">{en ? "Role / duty" : "الدور / المهمة"}</label>
+                  <select id="rTeacherRole" value={form.teacherRole} onChange={setF("teacherRole")} required={isTeacher}>
+                    <option value="">{en ? "Choose role" : "اختر الدور"}</option>
+                    {Store.getTeacherRoles(form.gender || "male").map((r) => <option key={r} value={r}>{r}</option>)}
+                  </select>
+                </div>
+              )}
               <div className="field">
                 <label htmlFor="rEmail">{en ? "Email" : "البريد الإلكتروني"}</label>
                 <input id="rEmail" type="email" required placeholder="example@mail.com" value={form.email} onChange={setF("email")} />
               </div>
               {useSupa && (
                 <div className="field">
-                  <label htmlFor="rPwd">{en ? "Password (min 6)" : "كلمة المرور (6 أحرف على الأقل)"}</label>
+                  <label htmlFor="rPwd">{en ? "Password (min 6)" : "كلمة المرور (ستة أحرف على الأقل)"}</label>
                   <input id="rPwd" type="password" autoComplete="new-password" required placeholder="••••••••" value={password} onChange={(e) => setPassword(e.target.value)} />
                 </div>
               )}
@@ -285,7 +302,9 @@ export default function LoginModal({ onClose }) {
             <span>
               {en ? "I have read and agree to the " : "أتعهّد بالاطّلاع على "}
               <a href="/#policies" onClick={onClose}>{en ? "Regulations & Policies" : "اللوائح والسياسات"}</a>
-              {en ? " and pledge to abide by them." : " والالتزام بها."}
+              {en ? " and the " : " و"}
+              <a href="/#privacy" onClick={onClose}>{en ? "Privacy Policy" : "سياسة الخصوصية"}</a>
+              {en ? ", and pledge to abide by them." : "، والالتزام بها."}
             </span>
           </label>
 
@@ -304,11 +323,21 @@ export default function LoginModal({ onClose }) {
           ) : (
             <>
               {en ? "Don't have an account? " : "ليس لديك حساب؟ "}
-              <a href="#register" onClick={(e) => { e.preventDefault(); setMode("register"); setError(""); }}>{en ? "Register now" : "سجّل الآن"}</a>
+              <a href="#register" onClick={(e) => {
+                e.preventDefault();
+                setError("");
+                if (useSupa) {
+                  setMode("register");
+                  return;
+                }
+                onClose();
+                window.dispatchEvent(new Event("israa:register"));
+              }}>{en ? "Register now" : "سجّل الآن"}</a>
             </>
           )}
         </p>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

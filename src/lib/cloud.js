@@ -56,6 +56,10 @@ const Cloud = {
   submitTask(id, submission) { return this.post({ type: "task_submit", id, submission, submittedAt: new Date().toISOString() }); },
   sendMessage(data) { return this.post({ type: "message_add", data }); },
   fetchRegistrations() { return this.get({ type: "registrations", token: this.token() }); },
+  fetchVisitorCount() { return this.get({ type: "visitor_count" }); },
+  recordVisitorHit() { return this.post({ type: "visitor_hit" }); },
+  fetchChat(params) { return this.get(Object.assign({ type: "chat" }, params || {})); },
+  syncChatContext(context) { return this.post({ type: "chat_set_context", token: this.token(), context }); },
   admin(type, extra) { return this.post(Object.assign({ type, token: this.token() }, extra || {})); },
 };
 

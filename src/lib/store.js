@@ -4,6 +4,12 @@
    and theme in the browser (localStorage).
    ============================================================ */
 
+import { DEFAULT_MEDIA } from "./media.js";
+import { DEFAULT_LIBRARY, notifyLibraryUpdate } from "./library.js";
+import { DEFAULT_SUBJECTS, notifySubjectsUpdate, notifySubjectGradesUpdate } from "./subjects.js";
+import { notifyFeesUpdate } from "./fees.js";
+import { DEFAULT_HOME_CONTENT, mergeHomeContent, migrateHomeFromSettings, notifyHomeUpdate } from "./homeContent.js";
+
 const KEYS = {
   theme: "israa_theme",
   settings: "israa_settings",
@@ -18,8 +24,15 @@ const KEYS = {
   messages: "israa_messages",
   honors: "israa_honors",
   blog: "israa_blog",
+  media: "israa_media",
+  library: "israa_library",
+  subjects: "israa_subjects",
+  subjectGrades: "israa_subject_grades",
+  fees: "israa_fees",
+  homeContent: "israa_home_content",
   certificates: "israa_certificates",
   avatars: "israa_avatars",
+  visitors: "israa_visitors",
   me: "israa_me",
 };
 
@@ -35,7 +48,7 @@ const DEFAULT_SETTINGS = {
   tagline: "منارةٌ عالميةٌ لتعليم القرآن الكريم وتجويده وحفظه",
   mgmtEyebrow: "القائمون عليها",
   mgmtTitle: "إدارة المقرأة",
-  mgmtSubtitle: "فريق الإدارة المشرف على سير العمل وجودة التعليم في مقرأة الإسراء العالمية.",
+  mgmtSubtitle: "فريق الإدارة القائم على سير العمل وجودة التعليم في مقرأة الإسراء العالمية.",
   aboutWordTitle: "كلمة إدارة المقرأة",
   aboutWordText: "نرحّب بكم في مقرأة الإسراء العالمية، ونسأل الله أن يجعلها منارةً لخدمة كتابه الكريم وأهله، وأن يبارك في معلّميها وطلابها.",
   email: "info@al-israa.academy",
@@ -54,6 +67,11 @@ const DEFAULT_SETTINGS = {
   liveTeacher: "الشيخ أحمد الإسراء",
   registrationOpen: true,
   defaultTheme: "light",
+  visitorCountBase: 0,
+  chatbotEnabled: true,
+  chatbotConfigured: false,
+  openaiModel: "gpt-4o-mini",
+  chatbotContextSyncedAt: "",
   adminPassword: "israa2026",
   googleScriptUrl: "",
   googleToken: "israa2026",
@@ -64,7 +82,7 @@ const DEFAULT_SETTINGS = {
   certAchievementLabel: "قد أتمَّ وسردَ الجزء:",
   certGradeLabel: "بتقديرٍ:",
   certBodyText: "وذلك بعد اجتياز التسميع والإتقان المقرر في المقرأة.\nوإننا إذ نمنحه/ها هذه الشهادة، فإننا نوصيه/ها بتقوى الله تعالى، وتعاهد القرآن الكريم حفظًا ومراجعةً وعملًا.",
-  certSignLabel: "المشرف/ة:",
+  certSignLabel: "المعلّم/ة:",
   certSealLabel: "الختم:",
 };
 
@@ -80,7 +98,7 @@ const DEFAULT_SCHEDULE = [
 
 const DEFAULT_MANAGEMENT = [
   { id: "m1", name: "الشيخ أحمد الإسراء", role: "المدير العام", phone: "" },
-  { id: "m2", name: "الشيخ محمود القدسي", role: "المشرف التعليمي", phone: "" },
+  { id: "m2", name: "الشيخ محمود القدسي", role: "معلم تجويد", phone: "" },
   { id: "m3", name: "الأستاذة سارة النور", role: "مديرة القسم النسائي", phone: "" },
   { id: "m4", name: "أ. عبدالرحمن طه", role: "مسؤول التسجيل والتواصل", phone: "" },
 ];
@@ -107,11 +125,29 @@ const DEFAULT_HONORS = [
   },
 ];
 
+// أدوار المعلّمين/المعلّمات — يختارها مدير المقرأة عند إضافة معلّم.
+const TEACHER_ROLES = {
+  male: [
+    "مدير القسم الرجالي",
+    "مسؤول قسم التحفيظ",
+    "محفظ",
+    "معلم تجويد",
+    "معلم عقيدة",
+  ],
+  female: [
+    "مديرة القسم النسائي",
+    "مسؤولة قسم التحفيظ",
+    "محفظة",
+    "معلمة تجويد",
+    "معلمة عقيدة",
+  ],
+};
+
 const DEFAULT_SUPERVISORS = [
-  { id: "sup1", name: "الشيخ أحمد الإسراء", phone: "", gender: "male" },
-  { id: "sup2", name: "الشيخ محمود القدسي", phone: "", gender: "male" },
-  { id: "sup3", name: "الأستاذة سارة النور", phone: "", gender: "female" },
-  { id: "sup4", name: "الشيخ عبدالرحمن طه", phone: "", gender: "male" },
+  { id: "sup1", name: "الشيخ أحمد الإسراء", phone: "", gender: "male", role: "مدير القسم الرجالي" },
+  { id: "sup2", name: "الشيخ محمود القدسي", phone: "", gender: "male", role: "معلم تجويد" },
+  { id: "sup3", name: "الأستاذة سارة النور", phone: "", gender: "female", role: "مديرة القسم النسائي" },
+  { id: "sup4", name: "الشيخ عبدالرحمن طه", phone: "", gender: "male", role: "محفظ" },
 ];
 
 function read(key, fallback) {
@@ -131,6 +167,11 @@ const Store = {
   DAYS,
   PROGRAMS,
   TYPES,
+  TEACHER_ROLES,
+
+  getTeacherRoles(gender) {
+    return TEACHER_ROLES[gender === "female" ? "female" : "male"];
+  },
 
   /* ---- current visitor's registered program ---- */
   getMe() { return read(KEYS.me, null); },
@@ -147,6 +188,29 @@ const Store = {
   },
   resetSettings() { localStorage.removeItem(KEYS.settings); },
 
+  /* ---- home page content (محتوى الصفحة الرئيسية) ---- */
+  getHomeContent() {
+    const saved = read(KEYS.homeContent, null);
+    if (saved && typeof saved === "object") return mergeHomeContent(saved);
+    return migrateHomeFromSettings(this.getSettings(), null);
+  },
+  saveHomeContent(data) {
+    write(KEYS.homeContent, data);
+    const h = data || {};
+    this.saveSettings({
+      academyName: (h.hero?.titleAr || "").trim(),
+      tagline: (h.hero?.subtitleAr || "").trim(),
+      aboutWordTitle: (h.word?.titleAr || "").trim(),
+      aboutWordText: (h.word?.textAr || "").trim(),
+      mgmtEyebrow: (h.management?.eyebrowAr || "").trim(),
+      mgmtTitle: (h.management?.titleAr || "").trim(),
+      mgmtSubtitle: (h.management?.subtitleAr || "").trim(),
+    });
+    notifyHomeUpdate();
+    return this.getHomeContent();
+  },
+  resetHomeContent() { localStorage.removeItem(KEYS.homeContent); notifyHomeUpdate(); },
+
   /* ---- schedule ---- */
   getSchedule() {
     const s = read(KEYS.schedule, null);
@@ -156,14 +220,16 @@ const Store = {
   saveSchedule(arr) { write(KEYS.schedule, arr); },
   addSchedule(entry) {
     const arr = this.getSchedule();
-    entry.id = "s" + Date.now();
+    entry.id = entry.id || ("s" + Date.now());
     arr.push(entry);
     this.saveSchedule(arr);
+    this.syncLiveFromSchedule(entry);
     return arr;
   },
   removeSchedule(id) {
     const arr = this.getSchedule().filter((e) => e.id !== id);
     this.saveSchedule(arr);
+    this.removeLiveByScheduleId(id);
     return arr;
   },
   resetSchedule() { localStorage.removeItem(KEYS.schedule); },
@@ -205,6 +271,11 @@ const Store = {
   },
   removeSupervisor(id) {
     const arr = this.getSupervisors().filter((e) => e.id !== id);
+    this.saveSupervisors(arr);
+    return arr;
+  },
+  updateSupervisor(id, patch) {
+    const arr = this.getSupervisors().map((s) => (s.id === id ? Object.assign({}, s, patch) : s));
     this.saveSupervisors(arr);
     return arr;
   },
@@ -262,6 +333,58 @@ const Store = {
   },
   resetBlog() { localStorage.removeItem(KEYS.blog); },
 
+  /* ---- media center (المركز الإعلامي) ---- */
+  getMedia() {
+    const m = read(KEYS.media, null);
+    return Array.isArray(m) ? m : DEFAULT_MEDIA.slice();
+  },
+  getDefaultMedia() { return DEFAULT_MEDIA.slice(); },
+  saveMedia(arr) { write(KEYS.media, arr); },
+  addMedia(entry) {
+    const arr = this.getMedia();
+    entry.id = entry.id || ("med" + Date.now());
+    arr.unshift(entry);
+    this.saveMedia(arr);
+    return arr;
+  },
+  updateMedia(id, patch) {
+    const arr = this.getMedia().map((m) => (m.id === id ? Object.assign({}, m, patch) : m));
+    this.saveMedia(arr);
+    return arr;
+  },
+  removeMedia(id) {
+    const arr = this.getMedia().filter((m) => m.id !== id);
+    this.saveMedia(arr);
+    return arr;
+  },
+  resetMedia() { localStorage.removeItem(KEYS.media); },
+
+  /* ---- library (المكتبة) ---- */
+  getLibrary() {
+    const m = read(KEYS.library, null);
+    return Array.isArray(m) ? m : DEFAULT_LIBRARY.slice();
+  },
+  getDefaultLibrary() { return DEFAULT_LIBRARY.slice(); },
+  saveLibrary(arr) { write(KEYS.library, arr); notifyLibraryUpdate(); },
+  addLibrary(entry) {
+    const arr = this.getLibrary();
+    entry.id = entry.id || ("lib" + Date.now());
+    arr.unshift(entry);
+    this.saveLibrary(arr);
+    return arr;
+  },
+  updateLibrary(id, patch) {
+    const arr = this.getLibrary().map((m) => (m.id === id ? Object.assign({}, m, patch) : m));
+    this.saveLibrary(arr);
+    return arr;
+  },
+  removeLibrary(id) {
+    const arr = this.getLibrary().filter((m) => m.id !== id);
+    this.saveLibrary(arr);
+    return arr;
+  },
+  resetLibrary() { localStorage.removeItem(KEYS.library); notifyLibraryUpdate(); },
+
   /* ---- issued certificates (الشهادات الرسمية الصادرة) ---- */
   getCertificates() {
     const c = read(KEYS.certificates, null);
@@ -309,6 +432,35 @@ const Store = {
     return arr;
   },
   resetLiveSessions() { localStorage.removeItem(KEYS.live); },
+
+  /** عند إضافة/تعديل موعد في الجدول → بطاقة لقاء في «التعلّم عن بُعد» */
+  syncLiveFromSchedule(entry) {
+    if (!entry || !entry.id) return;
+    const arr = this.getLiveSessions();
+    const idx = arr.findIndex((l) => l.scheduleId === entry.id);
+    const timeStr = entry.time ? ((entry.day || "") + " · " + entry.time) : (entry.day || "");
+    const liveEntry = {
+      scheduleId: entry.id,
+      title: entry.title || "",
+      topic: (this.TYPES && this.TYPES[entry.type]) || entry.type || "",
+      teacher: entry.teacher || "",
+      time: timeStr,
+      gender: entry.gender || "",
+    };
+    if (idx >= 0) {
+      liveEntry.id = arr[idx].id;
+      liveEntry.link = arr[idx].link || "";
+      arr[idx] = Object.assign({}, arr[idx], liveEntry);
+    } else {
+      liveEntry.id = "live_" + entry.id;
+      liveEntry.link = "";
+      arr.push(liveEntry);
+    }
+    this.saveLiveSessions(arr);
+  },
+  removeLiveByScheduleId(scheduleId) {
+    this.saveLiveSessions(this.getLiveSessions().filter((l) => l.scheduleId !== scheduleId));
+  },
 
   /* ---- progress / achievements (per student) ---- */
   getProgress() { return read(KEYS.progress, []); },
@@ -360,6 +512,76 @@ const Store = {
   removeExam(id) {
     const arr = this.getExams().filter((x) => x.id !== id);
     write(KEYS.exams, arr);
+    return arr;
+  },
+
+  /* ---- subjects / courses catalog ---- */
+  getSubjects() {
+    const s = read(KEYS.subjects, null);
+    return Array.isArray(s) && s.length ? s : DEFAULT_SUBJECTS.slice();
+  },
+  getDefaultSubjects() { return DEFAULT_SUBJECTS.slice(); },
+  saveSubjects(arr) { write(KEYS.subjects, arr); notifySubjectsUpdate(); },
+  resetSubjects() { localStorage.removeItem(KEYS.subjects); notifySubjectsUpdate(); },
+
+  /* ---- subject grades & course completion (per student) ---- */
+  getSubjectGrades() { return read(KEYS.subjectGrades, []); },
+  getSubjectGradesFor(studentId) {
+    return this.getSubjectGrades().filter((g) => g.studentId === studentId);
+  },
+  saveSubjectGrades(arr) { write(KEYS.subjectGrades, arr); notifySubjectGradesUpdate(); },
+  upsertSubjectGrade(entry) {
+    const arr = this.getSubjectGrades();
+    const idx = arr.findIndex((g) => g.studentId === entry.studentId && g.subjectId === entry.subjectId);
+    const base = {
+      id: idx >= 0 ? arr[idx].id : ("sg" + Date.now()),
+      studentId: entry.studentId,
+      subjectId: entry.subjectId,
+      score: entry.score ?? null,
+      completion: entry.completion ?? null,
+      note: entry.note || "",
+      updatedBy: entry.updatedBy || "",
+      date: new Date().toISOString(),
+    };
+    if (idx >= 0) arr[idx] = Object.assign({}, arr[idx], base);
+    else arr.push(base);
+    this.saveSubjectGrades(arr);
+    return arr;
+  },
+  removeSubjectGrade(id) {
+    const arr = this.getSubjectGrades().filter((g) => g.id !== id);
+    this.saveSubjectGrades(arr);
+    return arr;
+  },
+
+  /* ---- financial fees (المستحقات المالية) ---- */
+  getFees() { return read(KEYS.fees, []); },
+  getFeesFor(studentId) { return this.getFees().filter((f) => f.studentId === studentId); },
+  saveFees(arr) { write(KEYS.fees, arr); notifyFeesUpdate(); },
+  addFee(entry) {
+    const arr = this.getFees();
+    entry.id = entry.id || ("fee" + Date.now());
+    entry.createdAt = entry.createdAt || new Date().toISOString();
+    entry.status = entry.status === "paid" ? "paid" : "pending";
+    arr.unshift(entry);
+    this.saveFees(arr);
+    return arr;
+  },
+  updateFee(id, patch) {
+    const arr = this.getFees().map((f) => {
+      if (f.id !== id) return f;
+      const next = Object.assign({}, f, patch);
+      if (patch.amount != null) next.amount = Number(patch.amount);
+      if (patch.status) next.status = patch.status === "paid" ? "paid" : "pending";
+      next.updatedAt = new Date().toISOString();
+      return next;
+    });
+    this.saveFees(arr);
+    return arr;
+  },
+  removeFee(id) {
+    const arr = this.getFees().filter((f) => f.id !== id);
+    this.saveFees(arr);
     return arr;
   },
 

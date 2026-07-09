@@ -53,7 +53,7 @@ export default function CertificatesPanel({ toast }) {
                   <th>الطالب/ة</th>
                   <th>الجزء المسرود</th>
                   <th>التقدير</th>
-                  <th>المشرف/ة</th>
+                  <th>المعلّم/ة</th>
                   <th>تاريخ الإصدار</th>
                   <th>إجراءات</th>
                 </tr>

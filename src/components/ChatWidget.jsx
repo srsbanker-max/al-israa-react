@@ -1,39 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "../context/AppContext.jsx";
-
-const QUICK = [
-  {
-    ar: "كيف أسجّل؟", en: "How to register?",
-    aAr: "سهلة! اضغط زر «سجّل الآن» واملأ بياناتك، وسيتواصل معك فريقنا لتحديد مستواك واختيار البرنامج المناسب.",
-    aEn: "Easy! Click “Register”, fill in your details, and our team will contact you to assess your level.",
-    link: "#register", linkAr: "الذهاب للتسجيل", linkEn: "Go to registration",
-  },
-  {
-    ar: "الأوقات والجدول", en: "Times & schedule",
-    aAr: "تجد جميع مواعيد التسميع والدروس في قسم «الجدول». تُربط المواعيد ببرنامجك بعد التسجيل.",
-    aEn: "You'll find all recitation and lesson times in the “Schedule” section, linked to your program after registering.",
-    link: "#schedule", linkAr: "عرض الجدول", linkEn: "View schedule",
-  },
-  {
-    ar: "البرامج والرسوم", en: "Programs & fees",
-    aAr: "لدينا برامج للحفظ والتلاوة والإجازة والأطفال والنساء، بعضها مجاني وبعضها برسومٍ رمزية. اطّلع على «البرامج».",
-    aEn: "We offer memorization, recitation, ijazah, kids, and women's programs — some free, some low-cost. See “Programs”.",
-    link: "#programs", linkAr: "عرض البرامج", linkEn: "View programs",
-  },
-  {
-    ar: "الأسئلة الشائعة", en: "FAQ",
-    aAr: "جمعنا أكثر الأسئلة شيوعًا وإجاباتها في قسم «الأسئلة الشائعة».",
-    aEn: "We gathered the most common questions and answers in the “FAQ” section.",
-    link: "#faq", linkAr: "فتح الأسئلة الشائعة", linkEn: "Open FAQ",
-  },
-];
+import { askChatbot, isChatbotConfigured } from "../lib/chatbot.js";
+import { useHomeContent } from "../hooks/useHomeContent.js";
+import { homeText } from "../lib/homeContent.js";
 
 export default function ChatWidget({ settings = {} }) {
   const { lang } = useApp();
   const en = lang === "en";
+  const home = useHomeContent();
+  const c = home.chat || {};
+  const quick = Array.isArray(c.quick) ? c.quick : [];
   const [open, setOpen] = useState(false);
   const [msgs, setMsgs] = useState([]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
   const bodyRef = useRef(null);
+  const inputRef = useRef(null);
+  const aiOn = isChatbotConfigured();
 
   const waNumber = String(settings.whatsapp || settings.phone || "").replace(/[^\d]/g, "");
   const waLink = waNumber
@@ -42,20 +25,46 @@ export default function ChatWidget({ settings = {} }) {
 
   useEffect(() => {
     if (open && msgs.length === 0) {
-      setMsgs([{ from: "bot", text: en ? "Peace be upon you 👋 How can we help you?" : "السلام عليكم ورحمة الله 👋 كيف نقدر نساعدك؟" }]);
+      setMsgs([{
+        from: "bot",
+        text: homeText("chat", "greeting", en, home),
+      }]);
     }
-  }, [open, msgs.length, en]);
+  }, [open, msgs.length, en, home]);
 
   useEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
-  }, [msgs, open]);
+  }, [msgs, open, loading]);
 
-  function ask(q) {
-    setMsgs((m) => [
-      ...m,
-      { from: "user", text: en ? q.en : q.ar },
-      { from: "bot", text: en ? q.aEn : q.aAr, link: q.link, linkLabel: en ? q.linkEn : q.linkAr },
-    ]);
+  useEffect(() => {
+    if (open) setTimeout(() => inputRef.current?.focus(), 200);
+  }, [open]);
+
+  async function sendQuestion(text) {
+    const q = String(text || "").trim();
+    if (!q || loading) return;
+
+    const userMsg = { from: "user", text: q };
+    setMsgs((m) => [...m, userMsg]);
+    setInput("");
+    setLoading(true);
+
+    try {
+      const answer = await askChatbot(q, [...msgs, userMsg], en);
+      setMsgs((m) => [...m, { from: "bot", text: answer || (en ? "Sorry, I couldn't answer that." : "عذرًا، لم أتمكن من الإجابة.") }]);
+    } catch {
+      setMsgs((m) => [...m, {
+        from: "bot",
+        text: en ? "Something went wrong. Please try WhatsApp." : "حدث خطأ. جرّب التواصل عبر واتساب.",
+      }]);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function onSubmit(e) {
+    e.preventDefault();
+    sendQuestion(input);
   }
 
   return (
@@ -66,8 +75,10 @@ export default function ChatWidget({ settings = {} }) {
             <div className="chatw__head-info">
               <span className="chatw__avatar">۝</span>
               <div>
-                <strong>{en ? "Al-Israa Assistant" : "مساعد مقرأة الإسراء"}</strong>
-                <span className="chatw__status">{en ? "Online now" : "متصل الآن"}</span>
+                <strong>{homeText("chat", "title", en, home)}</strong>
+                <span className="chatw__status">
+                  {loading ? (en ? "Typing…" : "يكتب…") : aiOn ? (en ? "AI · Online" : "ذكاء اصطناعي · متصل") : (en ? "Online now" : "متصل الآن")}
+                </span>
               </div>
             </div>
             <button className="chatw__x" onClick={() => setOpen(false)} aria-label="إغلاق">✕</button>
@@ -78,21 +89,45 @@ export default function ChatWidget({ settings = {} }) {
               <div key={i} className={"chatw__msg chatw__msg--" + m.from}>
                 <p>{m.text}</p>
                 {m.link && (
-                  <a className="chatw__link" href={m.link} onClick={() => setOpen(false)}>{m.linkLabel} ←</a>
+                  <a className="chatw__link" href={m.link} onClick={() => setOpen(false)}>{m.linkLabel} →</a>
                 )}
               </div>
             ))}
+            {loading && (
+              <div className="chatw__msg chatw__msg--bot chatw__typing" aria-live="polite">
+                <span /><span /><span />
+              </div>
+            )}
           </div>
 
           <div className="chatw__quick">
-            {QUICK.map((q) => (
-              <button key={q.en} type="button" onClick={() => ask(q)}>{en ? q.en : q.ar}</button>
+            {quick.map((q) => (
+              <button key={q.id || q.en} type="button" disabled={loading} onClick={() => sendQuestion(en ? q.en : q.ar)}>
+                {en ? q.en : q.ar}
+              </button>
             ))}
           </div>
 
+          <form className="chatw__input-row" onSubmit={onSubmit}>
+            <input
+              ref={inputRef}
+              type="text"
+              className="chatw__input"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder={homeText("chat", "placeholder", en, home)}
+              disabled={loading}
+              maxLength={500}
+              aria-label={en ? "Message" : "رسالة"}
+            />
+            <button type="submit" className="chatw__send" disabled={loading || !input.trim()} aria-label={en ? "Send" : "إرسال"}>
+              ➤
+            </button>
+          </form>
+
           <a className="chatw__wa" href={waLink} target={waLink.startsWith("http") ? "_blank" : undefined} rel="noreferrer">
             <span className="chatw__wa-ic" aria-hidden="true">{WA_ICON}</span>
-            {en ? "Chat on WhatsApp" : "تواصل عبر واتساب"}
+            {homeText("chat", "wa", en, home)}
           </a>
         </div>
       )}

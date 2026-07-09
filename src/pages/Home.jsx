@@ -21,6 +21,7 @@ import HonorBoard from "../components/HonorBoard.jsx";
 import Library from "../components/Library.jsx";
 import Regulations from "../components/Regulations.jsx";
 import Policies from "../components/Policies.jsx";
+import PrivacyPolicy from "../components/PrivacyPolicy.jsx";
 import Faq from "../components/Faq.jsx";
 import IslamicLinks from "../components/IslamicLinks.jsx";
 import Register from "../components/Register.jsx";
@@ -30,7 +31,17 @@ import Footer from "../components/Footer.jsx";
 import ChatWidget from "../components/ChatWidget.jsx";
 
 export default function Home() {
-  const [settings] = useState(() => Store.getSettings());
+  const [settings, setSettings] = useState(() => Store.getSettings());
+
+  useEffect(() => {
+    const refresh = () => setSettings(Store.getSettings());
+    window.addEventListener("israa-home-update", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      window.removeEventListener("israa-home-update", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, []);
 
   useEffect(() => {
     document.title = settings.academyName + " | Al-Israa Global Quran Academy";
@@ -42,16 +53,16 @@ export default function Home() {
       <Navbar settings={settings} />
       <main>
         <Hero />
-        <About settings={settings} />
-        <VisionMission settings={settings} />
+        <About />
+        <VisionMission />
         <Offerings />
-        <Advantages settings={settings} />
+        <Advantages />
         <License settings={settings} />
         <SummerCourses />
         <Online settings={settings} />
         <Teachers />
         <Projects />
-        <Management settings={settings} />
+        <Management />
         <Schedule />
         <HonorBoard />
         <MediaCenter />
@@ -59,6 +70,7 @@ export default function Home() {
         <Library />
         <Regulations />
         <Policies />
+        <PrivacyPolicy settings={settings} />
         <Faq />
         <Register settings={settings} />
         <Testimonials />

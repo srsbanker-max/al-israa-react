@@ -26,14 +26,14 @@ const SUP = {
 };
 
 const SUPERVISORS = [
-  { id: "sup_ahmad", name: SUP.ahmad, phone: "0501111111", gender: "male" },
-  { id: "sup_sara", name: SUP.sara, phone: "0502222222", gender: "female" },
-  { id: "sup_mahmoud", name: SUP.mahmoud, phone: "0503333333", gender: "male" },
+  { id: "sup_ahmad", name: SUP.ahmad, phone: "0501111111", gender: "male", role: "مدير القسم الرجالي" },
+  { id: "sup_sara", name: SUP.sara, phone: "0502222222", gender: "female", role: "مديرة القسم النسائي" },
+  { id: "sup_mahmoud", name: SUP.mahmoud, phone: "0503333333", gender: "male", role: "معلم تجويد" },
 ];
 
 const MANAGEMENT = [
   { id: "m_1", name: SUP.ahmad, role: "المدير العام", phone: "0501111111" },
-  { id: "m_2", name: SUP.mahmoud, role: "المشرف التعليمي", phone: "0503333333" },
+  { id: "m_2", name: SUP.mahmoud, role: "معلم تجويد", phone: "0503333333" },
   { id: "m_3", name: SUP.sara, role: "مديرة القسم النسائي", phone: "0502222222" },
   { id: "m_4", name: "أ. عبدالرحمن طه", role: "مسؤول التسجيل والتواصل", phone: "0504444444" },
 ];
@@ -95,6 +95,24 @@ const EXAMS = [
   { id: "ex_4", studentId: "r_maryam", title: "اختبار المستوى", date: ymd(-10), score: 70, max: 100, note: "بداية موفّقة." },
 ];
 
+const FEES = [
+  { id: "fee_1", studentId: "r_yusuf", title: "رسوم الفصل الأول", amount: 500, dueDate: ymd(14), status: "pending", note: "يُسدّد قبل بداية الحلقة", createdAt: iso(10) },
+  { id: "fee_2", studentId: "r_yusuf", title: "اشتراك المنصة الشهري", amount: 150, dueDate: ymd(-5), status: "paid", note: "", createdAt: iso(35) },
+  { id: "fee_3", studentId: "r_maryam", title: "رسوم برنامج التلاوة", amount: 400, dueDate: ymd(7), status: "pending", note: "", createdAt: iso(5) },
+];
+
+/* ---- درجات المواد وإنجاز الدورات ---- */
+const SUBJECT_GRADES = [
+  { id: "sg_1", studentId: "r_yusuf", subjectId: "tajweed", score: 88, completion: 75, note: "إتقان جيد لأحكام النون.", updatedBy: SUP.ahmad, date: iso(5) },
+  { id: "sg_2", studentId: "r_yusuf", subjectId: "memorization", score: 92, completion: 20, note: "", updatedBy: SUP.ahmad, date: iso(5) },
+  { id: "sg_3", studentId: "r_yusuf", subjectId: "lessons", score: 85, completion: 60, note: "حضور منتظم.", updatedBy: SUP.ahmad, date: iso(5) },
+  { id: "sg_4", studentId: "r_maryam", subjectId: "tajweed", score: 72, completion: 40, note: "تحتاج تثبيت المخارج.", updatedBy: SUP.sara, date: iso(8) },
+  { id: "sg_5", studentId: "r_maryam", subjectId: "recitation", score: 78, completion: 35, note: "", updatedBy: SUP.sara, date: iso(8) },
+  { id: "sg_6", studentId: "r_abdullah", subjectId: "memorization", score: 98, completion: 100, note: "ختمة كاملة.", updatedBy: SUP.mahmoud, date: iso(30) },
+  { id: "sg_7", studentId: "r_abdullah", subjectId: "tajweed", score: 95, completion: 90, note: "", updatedBy: SUP.mahmoud, date: iso(30) },
+  { id: "sg_8", studentId: "r_fatima", subjectId: "memorization", score: 80, completion: 15, note: "متحمسة.", updatedBy: SUP.sara, date: iso(4) },
+];
+
 /* ---- الرسائل (طالب <-> مشرف) ---- */
 const MESSAGES = [
   { id: "ms_1", studentId: "r_yusuf", from: "student", text: "السلام عليكم شيخ، هل أبدأ بمراجعة الجزء الرابع قبل الحلقة؟", date: iso(2, 11, 0) },
@@ -112,6 +130,8 @@ export function seedDemo() {
   write(Store.KEYS.progress, PROGRESS);
   write(Store.KEYS.tasks, TASKS);
   write(Store.KEYS.exams, EXAMS);
+  write(Store.KEYS.subjectGrades, SUBJECT_GRADES);
+  write(Store.KEYS.fees, FEES);
   write(Store.KEYS.messages, MESSAGES);
 }
 
@@ -119,7 +139,7 @@ export function clearDemo() {
   [
     Store.KEYS.supervisors, Store.KEYS.management, Store.KEYS.registrations,
     Store.KEYS.schedule, Store.KEYS.live, Store.KEYS.progress,
-    Store.KEYS.tasks, Store.KEYS.exams, Store.KEYS.messages,
+    Store.KEYS.tasks, Store.KEYS.exams, Store.KEYS.subjectGrades, Store.KEYS.fees, Store.KEYS.messages,
     Store.KEYS.avatars, Store.KEYS.me,
   ].forEach((k) => localStorage.removeItem(k));
 }

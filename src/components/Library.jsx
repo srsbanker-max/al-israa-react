@@ -1,34 +1,102 @@
+import { useEffect, useState } from "react";
 import Reveal from "./Reveal.jsx";
 import { useApp } from "../context/AppContext.jsx";
+import { useHomeContent } from "../hooks/useHomeContent.js";
+import { homeText } from "../lib/homeContent.js";
+import { loadLibrary } from "../lib/data.js";
+import { resolveLibraryHref, isExternalLibraryUrl, isLibraryDriveUrl, isLibraryPdfLink } from "../lib/library.js";
+import { getPdfObjectUrl } from "../lib/pdfStorage.js";
 
-const RES = [
-  { icon: "📖", ar: "المصحف الإلكتروني", en: "Digital Mushaf", arT: "اقرأ القرآن الكريم برسم المصحف مع إمكانية التنقّل بين السور.", enT: "Read the Quran in mushaf script with easy navigation between surahs.", url: "https://quran.com", cta: "افتح", ctaEn: "Open" },
-  { icon: "🎧", ar: "مكتبة التلاوات", en: "Recitations library", arT: "تلاواتٌ صوتيةٌ لكبار القرّاء للاستماع والمتابعة والحفظ.", enT: "Audio recitations by renowned reciters for listening and memorization.", url: "https://quranicaudio.com", cta: "استمع", ctaEn: "Listen" },
-  { icon: "📝", ar: "مذكّرات الحفظ", en: "Memorization sheets", arT: "جداولُ ومتابعاتُ حفظٍ قابلةٌ للطباعة تساعدك على التنظيم.", enT: "Printable memorization trackers to help you stay organized.", url: "#register", cta: "حمّل", ctaEn: "Download" },
-  { icon: "📚", ar: "كتب التجويد", en: "Tajweed books", arT: "مراجعُ مختارةٌ في أحكام التجويد والقراءات لطلاب العلم.", enT: "Selected references in tajweed and readings for students.", url: "https://shamela.ws", cta: "تصفّح", ctaEn: "Browse" },
-  { icon: "🧭", ar: "أدوات التفسير", en: "Tafsir tools", arT: "تفاسيرُ ميسّرةٌ لفهم معاني الآيات وتدبّرها.", enT: "Accessible tafsir to understand and reflect on the verses.", url: "https://tafsir.app", cta: "افتح", ctaEn: "Open" },
-  { icon: "📿", ar: "أذكارٌ وأدعية", en: "Adhkar & du'a", arT: "حصنٌ من الأذكار والأدعية المأثورة لرفقتك اليومية.", enT: "A fortress of authentic adhkar and supplications for your day.", url: "https://hisnmuslim.com", cta: "افتح", ctaEn: "Open" },
-];
+function LibraryCardBtn({ item, en }) {
+  const [href, setHref] = useState(() => resolveLibraryHref(item));
+  const [loading, setLoading] = useState(!!item.pdfRef);
+  const label = en ? (item.ctaEn || item.cta || "Open") : (item.cta || "افتح");
+
+  useEffect(() => {
+    if (!item.pdfRef) {
+      setHref(resolveLibraryHref(item));
+      setLoading(false);
+      return;
+    }
+    let blobUrl = "";
+    let alive = true;
+    setLoading(true);
+    getPdfObjectUrl(item.pdfRef).then((u) => {
+      blobUrl = u;
+      if (alive) { setHref(u); setLoading(false); }
+    }).catch(() => {
+      if (alive) { setHref(resolveLibraryHref(item)); setLoading(false); }
+    });
+    return () => {
+      alive = false;
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+    };
+  }, [item.pdfRef, item.url]);
+
+  if (loading) {
+    return <span className="btn btn--gold-outline btn--sm library-card__btn muted">{en ? "Loading…" : "جارٍ التحميل…"}</span>;
+  }
+
+  const fromPdf = Boolean(item.pdfRef);
+  const fromDrive = isLibraryDriveUrl(item.url);
+  const external = fromPdf || fromDrive || isExternalLibraryUrl(href);
+  const isPdf = fromPdf || isLibraryPdfLink(item.url || href);
+  const useDownload = isPdf && !fromDrive && (item.pdfName || /\.pdf(\?|$)/i.test(item.url || ""));
+
+  return (
+    <a
+      href={href}
+      target={external ? "_blank" : undefined}
+      rel={external ? "noopener noreferrer" : undefined}
+      className="btn btn--gold-outline btn--sm library-card__btn"
+      {...(useDownload ? { download: item.pdfName || true } : {})}
+    >
+      {label} ↗
+    </a>
+  );
+}
 
 export default function Library() {
   const { lang } = useApp();
   const en = lang === "en";
+  const home = useHomeContent();
+  const [items, setItems] = useState([]);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    const refresh = () => loadLibrary().then((d) => {
+      if (alive) { setItems(Array.isArray(d) ? d : []); setLoaded(true); }
+    });
+    refresh();
+    window.addEventListener("focus", refresh);
+    window.addEventListener("israa-library-update", refresh);
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("israa-library-update", refresh);
+    };
+  }, []);
 
   return (
     <section id="library" className="section library">
       <div className="container">
         <Reveal className="section__head">
-          <span className="eyebrow">{en ? "Library" : "المكتبة"}</span>
-          <h2 className="section__title">{en ? "Resources between your hands" : "مصادرُ بين يديك"}</h2>
-          <p className="section__lead">{en ? "Mushaf, recitations, books, and tools that support your Quran journey." : "مصحفٌ وتلاواتٌ وكتبٌ وأدواتٌ تدعم رحلتك مع القرآن."}</p>
+          <span className="eyebrow">{homeText("library", "eyebrow", en, home)}</span>
+          <h2 className="section__title">{homeText("library", "title", en, home)}</h2>
+          <p className="section__lead">{homeText("library", "lead", en, home)}</p>
         </Reveal>
         <div className="cards">
-          {RES.map((r) => (
-            <Reveal as="article" className="card library-card" key={r.en}>
-              <div className="card__icon">{r.icon}</div>
-              <h3 className="card__title">{en ? r.en : r.ar}</h3>
-              <p className="card__text">{en ? r.enT : r.arT}</p>
-              <a href={r.url} target={r.url.startsWith("http") ? "_blank" : undefined} rel="noreferrer" className="btn btn--gold-outline btn--sm library-card__btn">{en ? r.ctaEn : r.cta} ↗</a>
+          {!loaded ? (
+            <p className="schedule__empty">{en ? "Loading…" : "جارٍ التحميل…"}</p>
+          ) : !items.length ? (
+            <p className="schedule__empty">{en ? "Resources will be added soon." : "سيُضاف المحتوى قريبًا بإذن الله."}</p>
+          ) : items.map((r) => (
+            <Reveal as="article" className="card library-card" key={r.id || r.ar}>
+              <div className="card__icon">{r.icon || "📚"}</div>
+              <h3 className="card__title">{en ? (r.en || r.ar) : r.ar}</h3>
+              <p className="card__text">{en ? (r.enT || r.arT) : r.arT}</p>
+              <LibraryCardBtn item={r} en={en} />
             </Reveal>
           ))}
         </div>

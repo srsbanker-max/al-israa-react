@@ -19,7 +19,7 @@ export default function Programs() {
       <div className="container">
         <Reveal className="section__head">
           <span className="eyebrow">{en ? "Our programs" : "برامجنا القرآنية"}</span>
-          <h2 className="section__title">{en ? "Paths for every student" : "مساراتٌ تناسب كل طالب"}</h2>
+          <h2 className="section__title">{en ? "Paths for every student" : "مساراتٌ تناسب كل طالب وطالبة"}</h2>
           <p className="section__lead">{en ? "Programs carefully designed for all ages and levels, from beginner to ijazah." : "برامج مصمّمة بعنايةٍ لكل الأعمار والمستويات، من المبتدئ إلى طالب الإجازة."}</p>
         </Reveal>
         <div className="cards">

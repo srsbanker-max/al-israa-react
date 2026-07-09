@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import Reveal from "./Reveal.jsx";
 import { loadBlog } from "../lib/data.js";
 import { useApp } from "../context/AppContext.jsx";
+import { useHomeContent } from "../hooks/useHomeContent.js";
+import { homeText } from "../lib/homeContent.js";
 
 const excerpt = (s, n = 150) => {
   const t = String(s || "").trim();
@@ -11,6 +13,7 @@ const excerpt = (s, n = 150) => {
 export default function Blog() {
   const { lang } = useApp();
   const en = lang === "en";
+  const home = useHomeContent();
   const [posts, setPosts] = useState([]);
   const [open, setOpen] = useState(null);
 
@@ -30,9 +33,9 @@ export default function Blog() {
     <section id="blog" className="section blog">
       <div className="container">
         <Reveal className="section__head">
-          <span className="eyebrow">{en ? "Blog" : "المدوّنة"}</span>
-          <h2 className="section__title">{en ? "Important and varied articles" : "مقالاتٌ مهمةٌ ومتنوّعة"}</h2>
-          <p className="section__lead">{en ? "Selected reads in reflection, memorization, tajweed, and motivation — by our team and supervisors." : "قراءاتٌ مختارةٌ في التدبّر والحفظ والتجويد والهمّة، بأقلام فريق المقرأة ومشرفيها."}</p>
+          <span className="eyebrow">{homeText("blog", "eyebrow", en, home)}</span>
+          <h2 className="section__title">{homeText("blog", "title", en, home)}</h2>
+          <p className="section__lead">{homeText("blog", "lead", en, home)}</p>
         </Reveal>
 
         {posts.length === 0 ? (

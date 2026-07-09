@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Store from "../../lib/store.js";
 import { printNode } from "../../lib/printNode.js";
 import HonorCertificate from "../HonorCertificate.jsx";
@@ -7,7 +7,8 @@ const EMPTY = { name: "", gender: "male", title: "", program: "", teacher: "", d
 const GLABEL = { male: "طالب", female: "طالبة" };
 
 export default function HonorPanel({ honors, reload, toast, tab: tabProp, onTab }) {
-  const [tabState, setTabState] = useState("issue");
+  const [tabState, setTabState] = useState("list");
+  const [printMount, setPrintMount] = useState(false);
   const tab = tabProp || tabState;
   const setTab = onTab || setTabState;
   const [form, setForm] = useState(EMPTY);
@@ -17,6 +18,11 @@ export default function HonorPanel({ honors, reload, toast, tab: tabProp, onTab 
   const printRefs = useRef({});
   const fileRef = useRef(null);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setPrintMount(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
 
   function onImage(e) {
     const file = e.target.files && e.target.files[0];
@@ -110,10 +116,7 @@ export default function HonorPanel({ honors, reload, toast, tab: tabProp, onTab 
 
         <div className="honor-admin__preview">
           <span className="honor-admin__preview-label">معاينة مباشرة</span>
-          <HonorCertificate honor={preview} settings={settings} />
-          <div className="honor-print-src" aria-hidden="true">
-            <HonorCertificate ref={previewRef} honor={preview} settings={settings} full />
-          </div>
+          <HonorCertificate ref={previewRef} honor={preview} settings={settings} full />
           <button type="button" className="btn btn--gold-outline btn--sm" style={{ marginTop: 12 }}
             onClick={() => printNode(previewRef.current, "شهادة " + (preview.name || ""))}>
             🖨️ طباعة / حفظ PDF
@@ -220,12 +223,14 @@ export default function HonorPanel({ honors, reload, toast, tab: tabProp, onTab 
         </div>
       )}
 
-      {/* مصادر مخفية كاملة للطباعة لكل الشهادات */}
-      <div className="honor-print-src" aria-hidden="true">
-        {honors.map((h) => (
-          <HonorCertificate key={h.id} ref={(el) => { printRefs.current[h.id] = el; }} honor={h} settings={settings} full />
-        ))}
-      </div>
+      {/* مصادر مخفية للطباعة — تُركَّب بعد أول إطار لتفادي وميض الشهادة على الشاشة */}
+      {printMount && (
+        <div className="honor-print-src" aria-hidden="true">
+          {honors.map((h) => (
+            <HonorCertificate key={h.id} ref={(el) => { printRefs.current[h.id] = el; }} honor={h} settings={settings} full />
+          ))}
+        </div>
+      )}
     </section>
   );
 }

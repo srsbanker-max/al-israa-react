@@ -6,15 +6,16 @@ import Cloud, { cloudOn } from "../lib/cloud.js";
 import { loadSchedule } from "../lib/data.js";
 import { fmtTime, TYPE_LABEL, mySessions, downloadICS, gcalLink } from "../lib/calendar.js";
 import { useApp } from "../context/AppContext.jsx";
-
-const PROGRAM_OPTIONS = [
-  "تصحيح التلاوة", "حفظ القرآن الكريم", "الإجازة بالسند",
-  "برنامج الأطفال", "القراءات العشر", "دورات النساء",
-];
+import { useHomeContent } from "../hooks/useHomeContent.js";
+import { homeText } from "../lib/homeContent.js";
 
 export default function Register({ settings }) {
   const { login, lang } = useApp();
   const en = lang === "en";
+  const home = useHomeContent();
+  const reg = home.register || {};
+  const perks = Array.isArray(reg.perks) ? reg.perks : [];
+  const programOptions = Array.isArray(reg.programOptions) ? reg.programOptions : [];
   const navigate = useNavigate();
   const open = settings.registrationOpen !== false;
   const [submitted, setSubmitted] = useState(false);
@@ -53,23 +54,13 @@ export default function Register({ settings }) {
     <section id="register" className="section register">
       <div className="container register__grid">
         <Reveal className="register__intro">
-          <span className="eyebrow">{en ? "Student registration" : "تسجيل الطلاب"}</span>
-          <h2 className="section__title">{en ? "Join the people of the Quran" : "انضمّ إلى ركب أهل القرآن"}</h2>
-          <p className="section__lead">{en ? "Submit your details and our team will contact you to assess your level and choose the right program for you." : "سجّل بياناتك وسيتواصل معك فريقنا لتحديد المستوى واختيار البرنامج المناسب لك."}</p>
+          <span className="eyebrow">{homeText("register", "eyebrow", en, home)}</span>
+          <h2 className="section__title">{homeText("register", "title", en, home)}</h2>
+          <p className="section__lead">{homeText("register", "lead", en, home)}</p>
           <ul className="register__perks">
-            {en ? (
-              <>
-                <li>A free trial session to assess your level.</li>
-                <li>A study plan tailored to your goal.</li>
-                <li>Continuous follow-up until mastery.</li>
-              </>
-            ) : (
-              <>
-                <li>حصّةٌ تجريبيةٌ مجانية لتقييم المستوى.</li>
-                <li>خطة دراسيّةٌ مخصّصةٌ حسب هدفك.</li>
-                <li>متابعةٌ مستمرةٌ حتى تحقيق الإتقان.</li>
-              </>
-            )}
+            {perks.map((pk) => (
+              <li key={pk.id || pk.ar}>{en ? (pk.en || pk.ar) : pk.ar}</li>
+            ))}
           </ul>
         </Reveal>
         <Reveal as="form" className="register__form" onSubmit={handleSubmit} noValidate>
@@ -97,7 +88,9 @@ export default function Register({ settings }) {
             <label htmlFor="program">{en ? "Desired program" : "البرنامج المطلوب"}</label>
             <select id="program" name="program" required disabled={!open} defaultValue="">
               <option value="" disabled>{en ? "Choose a program" : "اختر البرنامج"}</option>
-              {PROGRAM_OPTIONS.map((p) => <option key={p}>{p}</option>)}
+              {programOptions.map((pg) => (
+                <option key={pg.id || pg.ar} value={pg.ar}>{en ? (pg.en || pg.ar) : pg.ar}</option>
+              ))}
             </select>
           </div>
           <div className="field field--full">
@@ -109,16 +102,18 @@ export default function Register({ settings }) {
             <span>
               {en ? "I have read and agree to the " : "أتعهّد بالاطّلاع على "}
               <a href="#policies">{en ? "Regulations & Policies" : "اللوائح والسياسات"}</a>
-              {en ? " and pledge to abide by them." : " والالتزام بها."}
+              {en ? " and the " : " و"}
+              <a href="#privacy">{en ? "Privacy Policy" : "سياسة الخصوصية"}</a>
+              {en ? ", and pledge to abide by them." : "، والالتزام بها."}
             </span>
           </label>
-          <button type="submit" className="btn btn--gold btn--block" disabled={!open || submitted || !agree}>{en ? "Submit registration" : "إرسال طلب التسجيل"}</button>
+          <button type="submit" className="btn btn--gold btn--block" disabled={!open || submitted || !agree}>{homeText("register", "submit", en, home)}</button>
 
           {(submitted || !open) && (
             <p className="register__success" style={{ display: "block" }}>
               {open
-                ? (en ? "Your request was received — we'll contact you soon, God willing ✦" : "تم استلام طلبك بنجاح — سنتواصل معك قريبًا بإذن الله ✦")
-                : (en ? "Registration is currently closed — follow us for the next opening." : "التسجيل مغلق حاليًا — تابعنا لمعرفة موعد فتح التسجيل القادم.")}
+                ? homeText("register", "successOpen", en, home)
+                : homeText("register", "closed", en, home)}
             </p>
           )}
 

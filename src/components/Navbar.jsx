@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { useApp } from "../context/AppContext.jsx";
 import NotificationBell from "./NotificationBell.jsx";
 import AuthControl from "./AuthControl.jsx";
+import VisitorCounter from "./VisitorCounter.jsx";
+import { useHomeContent } from "../hooks/useHomeContent.js";
 
 // كل عناوين الموقع مرتّبة ضمن قوائم منسدلة حسب الموضوع
 const MENU = [
@@ -39,6 +41,7 @@ const MENU = [
     items: [
       { href: "#rules", ar: "النظام الداخلي", en: "Bylaws" },
       { href: "#policies", ar: "اللوائح والسياسات", en: "Regulations & policies" },
+      { href: "#privacy", ar: "سياسة الخصوصية", en: "Privacy policy" },
       { href: "#faq", ar: "الأسئلة الشائعة", en: "FAQ" },
     ],
   },
@@ -60,9 +63,11 @@ const SOCIAL_ICONS = {
 
 export default function Navbar({ settings }) {
   const { theme, toggleTheme, lang, toggleLang } = useApp();
+  const home = useHomeContent();
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const en = lang === "en";
+  const brandName = en ? (home.hero?.titleEn || "Al-Israa Global Quran Academy") : settings.academyName;
 
   const socials = [
     { key: "whatsapp", label: "WhatsApp", href: waLink(settings.whatsapp) },
@@ -92,10 +97,11 @@ export default function Navbar({ settings }) {
 
   return (
     <header className={"navbar" + (scrolled ? " scrolled" : "") + (menuOpen ? " menu-open" : "")}>
+      <VisitorCounter />
       <div className="container navbar__inner">
         <a href="#hero" className="navbar__brand">
           <img src="/assets/logo.png" alt="مقرأة الإسراء" className="navbar__logo" />
-          <span className="navbar__name">{en ? "Al-Israa Global Quran Academy" : settings.academyName}</span>
+          <span className="navbar__name">{brandName}</span>
         </a>
 
         {socials.length > 0 && (
@@ -130,7 +136,7 @@ export default function Navbar({ settings }) {
             </div>
           ))}
           <a href="#contact" className="nav-direct" onClick={closeMenu}>{en ? "Contact" : "تواصل معنا"}</a>
-          <a href="#register" className="navbar__cta" onClick={closeMenu}>{en ? "Register" : "سجّل الآن"}</a>
+          <a href="#register" className="navbar__cta" onClick={() => { closeMenu(); window.dispatchEvent(new Event("israa:register")); }}>{en ? "Register" : "سجّل الآن"}</a>
         </nav>
 
         <NotificationBell />

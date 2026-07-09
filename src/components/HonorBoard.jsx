@@ -5,10 +5,13 @@ import { loadHonors } from "../lib/data.js";
 import { printNode } from "../lib/printNode.js";
 import HonorCertificate from "./HonorCertificate.jsx";
 import { useApp } from "../context/AppContext.jsx";
+import { useHomeContent } from "../hooks/useHomeContent.js";
+import { homeText } from "../lib/homeContent.js";
 
 export default function HonorBoard() {
   const { lang } = useApp();
   const en = lang === "en";
+  const home = useHomeContent();
   const [honors, setHonors] = useState([]);
   const [zoom, setZoom] = useState(null);
   const settings = Store.getSettings();
@@ -30,23 +33,32 @@ export default function HonorBoard() {
     <section id="honor" className="section honor">
       <div className="container">
         <Reveal className="section__head">
-          <span className="eyebrow">{en ? "Honor board" : "لوحة الشرف"}</span>
-          <h2 className="section__title">{en ? "Our students' honor board" : "لوحة شرف أبنائنا في مقرأة الإسراء"}</h2>
-          <p className="section__lead">{en ? "Names that shone with diligence and excellence — may Allah bless them." : "أسماءٌ أشرقت بالاجتهاد والتميّز، نكرّمها بشهادات شكرٍ وتقدير. بارك الله فيهم."}</p>
+          <span className="eyebrow">{homeText("honor", "eyebrow", en, home)}</span>
+          <h2 className="section__title">{homeText("honor", "title", en, home)}</h2>
+          <p className="section__lead">{homeText("honor", "lead", en, home)}</p>
         </Reveal>
 
         {honors.length === 0 ? (
           <Reveal className="honor__empty">{en ? "Certificates will be published here soon, God willing." : "ستُنشر شهادات التكريم هنا قريبًا بإذن الله."}</Reveal>
         ) : (
-          <div className="honor__grid">
+          <div className="honor__gallery">
             {honors.map((h) => (
-              <Reveal as="figure" className="honor-cert-card" key={h.id} onClick={() => setZoom(h)}>
+              <figure
+                className="honor__cert"
+                key={h.id}
+                role="button"
+                tabIndex={0}
+                aria-label={en ? `View certificate for ${h.name}` : `عرض شهادة ${h.name}`}
+                onClick={() => setZoom(h)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setZoom(h); }
+                }}
+              >
                 <HonorCertificate honor={h} settings={settings} />
-                <figcaption className="honor-cert-card__cap">
-                  <strong>{h.name}</strong>
-                  <span>🔍 {en ? "View certificate" : "عرض الشهادة"}</span>
+                <figcaption className="honor__cert-hint">
+                  {en ? "Click to enlarge · Print / Save PDF" : "اضغط للتكبير · طباعة / حفظ PDF"}
                 </figcaption>
-              </Reveal>
+              </figure>
             ))}
           </div>
         )}

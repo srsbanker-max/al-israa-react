@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import { useApp } from "../context/AppContext.jsx";
+import { useHomeContent } from "../hooks/useHomeContent.js";
+import { homeText } from "../lib/homeContent.js";
 
 const RECITE_FALLBACK = "https://everyayah.com/data/Alafasy_128kbps/007204.mp3";
 
 export default function Intro({ onFinish }) {
+  const { lang } = useApp();
+  const en = lang === "en";
+  const home = useHomeContent();
+  const i = home.intro || {};
   const prefersReduced = typeof window !== "undefined" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -191,6 +198,11 @@ export default function Intro({ onFinish }) {
     document.body.classList.remove("intro-active");
     setShowSound(true);
     setTimeout(() => { stopParticles(); setRemoved(true); }, 1600);
+    if (window.location.hash === "#register") {
+      setTimeout(() => {
+        document.getElementById("register")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 300);
+    }
     if (onFinish) onFinish();
   }
   function skipIntro() {
@@ -228,24 +240,24 @@ export default function Intro({ onFinish }) {
               <div className="intro__logo-glow" aria-hidden="true" />
               <div className="intro__page-rays" aria-hidden="true" />
             </div>
-            <p className="intro__tagline">مقرأة الإسراء العالمية</p>
+            <p className="intro__tagline">{homeText("intro", "tagline", en, home) || i.taglineAr}</p>
           </div>
 
           <div className={"enter-gate" + (phase !== "gate" ? " is-hidden" : "")}>
             <div className="enter-gate__inner">
               <div className="enter-gate__ring" aria-hidden="true" />
               <img src="/assets/logo.png" alt="" className="enter-gate__logo" aria-hidden="true" />
-              <h1 className="enter-gate__title">مقرأة الإسراء العالمية</h1>
-              <p className="enter-gate__sub">Al-Israa Global Quran Academy</p>
+              <h1 className="enter-gate__title">{en ? (i.titleEn || i.titleAr) : i.titleAr}</h1>
+              <p className="enter-gate__sub">{en ? (i.subEn || i.titleEn) : i.titleAr}</p>
               <button className="enter-gate__btn" type="button" onClick={beginIntro}>
-                <span className="enter-gate__btn-text">ابدأ التجربة</span>
-                <span className="enter-gate__btn-note">اضغط للدخول مع الصوت</span>
+                <span className="enter-gate__btn-text">{homeText("intro", "btn", en, home) || i.btnAr}</span>
+                <span className="enter-gate__btn-note">{homeText("intro", "btnNote", en, home) || i.btnNoteAr}</span>
               </button>
             </div>
           </div>
 
           {phase === "playing" && (
-            <button className="intro__skip" type="button" onClick={skipIntro}>تخطّي المقدمة ✕</button>
+            <button className="intro__skip" type="button" onClick={skipIntro}>{homeText("intro", "skip", en, home) || i.skipAr}</button>
           )}
 
           <audio ref={aRecite} preload="auto" src="/assets/audio/recitation.mp3" />

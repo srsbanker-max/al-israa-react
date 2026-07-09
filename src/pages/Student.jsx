@@ -2,9 +2,15 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
 import Store from "../lib/store.js";
 import Cloud, { cloudOn } from "../lib/cloud.js";
-import { loadProgress, loadTasks, loadExams, loadMessages, loadSchedule, loadSupervisors } from "../lib/data.js";
+import { loadProgress, loadTasks, loadExams, loadMessages, loadSchedule, loadSupervisors, loadSubjects, loadSubjectGrades, loadFees } from "../lib/data.js";
+import { fmtMoney, feeStatusLabel, feeStatusClass, sumFees } from "../lib/fees.js";
 import { issueCertificate } from "../lib/certificate.js";
-import { fmtTime, TYPE_LABEL, TYPE_CLASS, mySessions, downloadICS, gcalLink } from "../lib/calendar.js";
+import { fmtTime, TYPE_LABEL, TYPE_CLASS, studentSessions, downloadICS, gcalLink } from "../lib/calendar.js";
+import { fmtNum, fmtPct, fmtScore, fmtJuz } from "../lib/format.js";
+import { totalJuzFromEntries } from "../lib/progressStats.js";
+import { buildStudentSubjectRows, averageSubjectScore } from "../lib/subjects.js";
+import { StudentProgressCharts } from "../components/ProgressCharts.jsx";
+import SubjectGradesSection from "../components/SubjectGradesSection.jsx";
 import { AppProvider, useApp } from "../context/AppContext.jsx";
 
 const afterWrite = (fn) => setTimeout(fn, 1100);
@@ -62,6 +68,9 @@ function StudentInner() {
   const [messages, setMessages] = useState([]);
   const [schedule, setSchedule] = useState([]);
   const [sup, setSup] = useState(null);
+  const [subjects, setSubjects] = useState([]);
+  const [subjectGrades, setSubjectGrades] = useState([]);
+  const [fees, setFees] = useState([]);
   const [avatarV, setAvatarV] = useState(0);
   const supPhone = sup && sup.phone ? String(sup.phone) : "";
   const [answers, setAnswers] = useState({});
@@ -69,15 +78,42 @@ function StudentInner() {
 
   const loadAll = useCallback(async () => {
     if (!sid) return;
-    const [p, t, x, m, s] = await Promise.all([loadProgress(), loadTasks(), loadExams(), loadMessages(), loadSchedule()]);
+    const [p, t, x, m, s, subj, sgr, feeRows] = await Promise.all([
+      loadProgress(), loadTasks(), loadExams(), loadMessages(), loadSchedule(), loadSubjects(), loadSubjectGrades(), loadFees(),
+    ]);
     setProgress(p.filter((r) => r.studentId === sid));
     setTasks(t.filter((r) => r.studentId === sid));
     setExams(x.filter((r) => r.studentId === sid));
     setMessages(m.filter((r) => r.studentId === sid).sort((a, b) => String(a.date).localeCompare(String(b.date))));
     setSchedule(s);
+    setSubjects(subj);
+    setSubjectGrades(sgr.filter((g) => g.studentId === sid));
+    setFees(feeRows.filter((f) => f.studentId === sid));
   }, [sid]);
 
   useEffect(() => { loadAll(); }, [loadAll]);
+
+  useEffect(() => {
+    const onFocus = () => loadAll();
+    const onVis = () => { if (!document.hidden) loadAll(); };
+    const onStorage = (e) => {
+      if ([Store.KEYS.schedule, Store.KEYS.live, Store.KEYS.tasks, Store.KEYS.subjectGrades, Store.KEYS.subjects, Store.KEYS.fees].includes(e.key)) loadAll();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("storage", onStorage);
+    const t = setInterval(loadAll, 20000);
+    window.addEventListener("israa-subject-grades-update", onFocus);
+    window.addEventListener("israa-fees-update", onFocus);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("israa-subject-grades-update", onFocus);
+      window.removeEventListener("israa-fees-update", onFocus);
+      clearInterval(t);
+    };
+  }, [loadAll]);
 
   useEffect(() => {
     let alive = true;
@@ -94,12 +130,16 @@ function StudentInner() {
   }, [me]);
 
   const percent = Store.progressPercent(progress);
-  const totalJuz = useMemo(() => progress.reduce((s, p) => s + (Number(p.juz) || 0), 0), [progress]);
+  const totalJuz = useMemo(() => totalJuzFromEntries(progress), [progress]);
+  const gradeOverall = useMemo(() => averageSubjectScore(buildStudentSubjectRows(subjects, subjectGrades, sid)), [subjects, subjectGrades, sid]);
   const openTasks = useMemo(() => tasks.filter((t) => !t.done).length, [tasks]);
+  const pendingFees = useMemo(() => sumFees(fees, "pending"), [fees]);
+  const paidFees = useMemo(() => sumFees(fees, "paid"), [fees]);
+  const dueCount = useMemo(() => fees.filter((f) => f.status !== "paid").length, [fees]);
   const mine = useMemo(() => {
-    if (!me || !me.program) return [];
+    if (!me) return [];
     const visible = schedule.filter((e) => !me.gender || !e.gender || e.gender === me.gender);
-    return mySessions(visible, me.program);
+    return studentSessions(visible, { program: me.program, supervisor: me.supervisor, gender: me.gender });
   }, [schedule, me]);
   const avatar = useMemo(() => (sid ? Store.getAvatar(sid) : ""), [sid, avatarV]);
 
@@ -185,7 +225,7 @@ function StudentInner() {
             <span className="muted">{me.program || ""}</span>
             <div className="stu-progress" style={{ width: "100%" }}>
               <div className="stu-progress__bar"><span style={{ width: percent + "%" }} /></div>
-              <b>{percent}%</b>
+              <b>{fmtPct(percent)}</b>
             </div>
           </div>
 
@@ -197,6 +237,8 @@ function StudentInner() {
           <div className="admin-nav__group">
             <span className="admin-nav__label">ملفي</span>
             {navItem("achievements", "📈", "إنجازي")}
+            {navItem("grades", "📊", "الدرجات والدورات")}
+            {navItem("fees", "💰", "المستحقات المالية", dueCount ? <span className="badge">{dueCount}</span> : null)}
             {navItem("tasks", "📝", "المهام والواجبات", openTasks ? <span className="badge">{openTasks}</span> : null)}
             {navItem("exams", "🎯", "الاختبارات")}
             {navItem("card", "🪪", "بطاقة الطالب")}
@@ -204,7 +246,7 @@ function StudentInner() {
           </div>
           <div className="admin-nav__group">
             <span className="admin-nav__label">التواصل</span>
-            {navItem("messages", "💬", "رسائل المشرف")}
+            {navItem("messages", "💬", "رسائل المعلّم")}
           </div>
           <div className="admin-nav__group">
             <span className="admin-nav__label">الحساب</span>
@@ -222,25 +264,32 @@ function StudentInner() {
                 <div className="dash-welcome__text">
                   <span className="dash-welcome__tag">حسابي الشخصي</span>
                   <h2>مرحبًا، {firstName(me.name)} 🌿</h2>
-                  <p>{me.program ? "برنامجك: " + me.program : "أهلًا بك في مقرأتك"}{me.supervisor ? " · مشرفك: " + me.supervisor : ""}</p>
+                  <p>{me.program ? "برنامجك: " + me.program : "أهلًا بك في مقرأتك"}{me.supervisor ? " · معلّمك: " + me.supervisor : ""}</p>
                 </div>
                 <img src="/assets/logo.png" alt="" className="dash-welcome__logo" />
               </div>
               <div className="admin-stats">
-                <div className="admin-stat"><b>{percent}%</b><span>نسبة الإنجاز</span></div>
-                <div className="admin-stat"><b>{totalJuz}</b><span>أجزاء أُنجزت</span></div>
-                <div className="admin-stat"><b>{openTasks}</b><span>واجبات مفتوحة</span></div>
-                <div className="admin-stat"><b>{mine.length}</b><span>مواعيد أسبوعية</span></div>
+                <div className="admin-stat"><b>{fmtPct(percent)}</b><span>نسبة إنجاز الحفظ</span></div>
+                <div className="admin-stat"><b>{gradeOverall != null ? fmtPct(gradeOverall) : "—"}</b><span>المعدّل العام /100</span></div>
+                <div className="admin-stat"><b>{fmtNum(totalJuz)}</b><span>أجزاء أُنجزت</span></div>
+                <div className="admin-stat"><b>{fmtNum(openTasks)}</b><span>واجبات مفتوحة</span></div>
+              </div>
+              <div className="admin-card">
+                <h2>مخططات الإنجاز</h2>
+                <p className="muted">رسم بياني لنسبة إنجازك وتطوّرك عبر الجلسات.</p>
+                <StudentProgressCharts progress={progress} percent={percent} totalJuz={totalJuz} />
               </div>
               <h3 className="dash-subtitle">الوصول السريع</h3>
               <div className="dash-actions">
                 <button className="dash-card" onClick={() => go("achievements")}><span className="dash-card__ic">📈</span><b>إنجازي</b><span>تابع تقدمك في الحفظ والتلاوة</span></button>
-                <button className="dash-card" onClick={() => go("tasks")}><span className="dash-card__ic">📝</span><b>المهام والواجبات</b><span>أرسل حلّ واجباتك للمشرف</span></button>
+                <button className="dash-card" onClick={() => go("grades")}><span className="dash-card__ic">📊</span><b>الدرجات والدورات</b><span>درجات المواد وإنجاز التجويد والدروس</span></button>
+                <button className="dash-card" onClick={() => go("fees")}><span className="dash-card__ic">💰</span><b>المستحقات المالية</b><span>رسومك ومستحقاتك في المقرأة</span></button>
+                <button className="dash-card" onClick={() => go("tasks")}><span className="dash-card__ic">📝</span><b>المهام والواجبات</b><span>أرسل حلّ واجباتك للمعلّم</span></button>
                 <button className="dash-card" onClick={() => go("exams")}><span className="dash-card__ic">🎯</span><b>الاختبارات</b><span>نتائجك في الاختبارات</span></button>
                 <button className="dash-card" onClick={() => go("card")}><span className="dash-card__ic">🪪</span><b>بطاقة الطالب</b><span>بطاقتك التعريفية وبياناتك</span></button>
-                <button className="dash-card" onClick={() => go("teachers")}><span className="dash-card__ic">👨‍🏫</span><b>المعلمون</b><span>بطاقات مشرفك ومعلميك</span></button>
+                <button className="dash-card" onClick={() => go("teachers")}><span className="dash-card__ic">👨‍🏫</span><b>المعلمون</b><span>بطاقات معلّمك ومعلميك</span></button>
                 <button className="dash-card" onClick={() => go("schedule")}><span className="dash-card__ic">🗓️</span><b>مواعيدي</b><span>أضف مواعيدك إلى تقويمك</span></button>
-                <button className="dash-card" onClick={() => go("messages")}><span className="dash-card__ic">💬</span><b>رسائل المشرف</b><span>تواصل مباشر مع مشرفك</span></button>
+                <button className="dash-card" onClick={() => go("messages")}><span className="dash-card__ic">💬</span><b>رسائل المعلّم</b><span>تواصل مباشر مع معلّمك</span></button>
                 <button className="dash-card" onClick={viewCertificate}><span className="dash-card__ic">🏅</span><b>شهادتي</b><span>عرض / طباعة شهادتك</span></button>
               </div>
             </section>
@@ -251,14 +300,11 @@ function StudentInner() {
             <section className="admin-panel active">
               <div className="admin-card">
                 <h2>إنجازي</h2>
-                <p className="muted">سجلّ تقدمك الذي يثبّته مشرفك بعد كل لقاء — وتُحتسب الأجزاء في نسبة إنجازك.</p>
-                <div className="stu-progress" style={{ maxWidth: 460 }}>
-                  <div className="stu-progress__bar"><span style={{ width: percent + "%" }} /></div>
-                  <b>{percent}%</b>
-                </div>
+                <p className="muted">سجلّ تقدمك الذي يثبّته معلّمك بعد كل لقاء — وتُحتسب الأجزاء في نسبة إنجازك.</p>
+                <StudentProgressCharts progress={progress} percent={percent} totalJuz={totalJuz} />
                 <div className="admin-table-wrap" style={{ marginTop: 16 }}>
                   <table className="admin-table">
-                    <thead><tr><th>التاريخ</th><th>الإنجاز</th><th>الأجزاء</th><th>ملاحظة المشرف</th></tr></thead>
+                    <thead><tr><th>التاريخ</th><th>الإنجاز</th><th>الأجزاء</th><th>ملاحظة المعلّم</th></tr></thead>
                     <tbody>
                       {!progress.length ? (
                         <tr><td colSpan="4" className="schedule__empty">لم تُسجّل إنجازات بعد. ستظهر هنا بعد لقاءاتك.</td></tr>
@@ -272,12 +318,65 @@ function StudentInner() {
             </section>
           )}
 
+          {/* ===== GRADES & COURSES ===== */}
+          {panel === "grades" && (
+            <section className="admin-panel active">
+              <div className="admin-card">
+                <h2>الدرجات والدورات</h2>
+                <p className="muted">درجاتك في كل مادة من 100، ونسب إنجاز الدورات — يُدخلها معلّمك المسؤول.</p>
+                <SubjectGradesSection
+                  student={me}
+                  subjects={subjects}
+                  grades={subjectGrades}
+                  reload={loadAll}
+                  toast={toast}
+                  compact
+                />
+              </div>
+            </section>
+          )}
+
+          {/* ===== FINANCIAL FEES ===== */}
+          {panel === "fees" && (
+            <section className="admin-panel active">
+              <div className="admin-stats">
+                <div className="admin-stat"><b>{fmtMoney(pendingFees)}</b><span>المبلغ المستحق</span></div>
+                <div className="admin-stat"><b>{fmtMoney(paidFees)}</b><span>المدفوع</span></div>
+                <div className="admin-stat"><b>{fees.length}</b><span>عدد البنود</span></div>
+              </div>
+              <div className="admin-card">
+                <h2>المستحقات المالية</h2>
+                <p className="muted">رسوم ومستحقاتك في المقرأة — يُحدّثها مدير المقرأة. للاستفسار تواصل مع الإدارة.</p>
+                <div className="admin-table-wrap">
+                  <table className="admin-table">
+                    <thead>
+                      <tr><th>البند</th><th>المبلغ</th><th>تاريخ الاستحقاق</th><th>الحالة</th><th>ملاحظة</th></tr>
+                    </thead>
+                    <tbody>
+                      {!fees.length ? (
+                        <tr><td colSpan="5" className="schedule__empty">لا توجد مستحقات مسجّلة حاليًا.</td></tr>
+                      ) : fees.map((f) => (
+                        <tr key={f.id}>
+                          <td><strong>{f.title}</strong></td>
+                          <td dir="ltr">{fmtMoney(f.amount)}</td>
+                          <td>{fmtD(f.dueDate)}</td>
+                          <td><span className={"status-pill " + feeStatusClass(f.status)}>{feeStatusLabel(f.status)}</span></td>
+                          <td className="muted">{f.note || "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+          )}
+
           {/* ===== TASKS ===== */}
           {panel === "tasks" && (
             <section className="admin-panel active">
               <div className="admin-card">
                 <h2>المهام والواجبات</h2>
-                <p className="muted">اكتب حلّ كل واجب وأرسله لمشرفك. يمكنك تعديل إجابتك ما لم تُعتمد.</p>
+                <p className="muted">اكتب حلّ كل واجب وأرسله لمعلّمك. يمكنك تعديل إجابتك ما لم تُعتمد.</p>
                 {!tasks.length ? (
                   <p className="schedule__empty">لا توجد واجبات حاليًا.</p>
                 ) : (
@@ -304,7 +403,7 @@ function StudentInner() {
                             </div>
                           ) : t.done ? null : (
                             <div className="task-card__answer">
-                              <textarea rows="2" value={answers[t.id] || ""} onChange={(e) => setAnswers((a) => ({ ...a, [t.id]: e.target.value }))} placeholder="اكتب حلّ الواجب هنا وأرسله للمشرف" />
+                              <textarea rows="2" value={answers[t.id] || ""} onChange={(e) => setAnswers((a) => ({ ...a, [t.id]: e.target.value }))} placeholder="اكتب حلّ الواجب هنا وأرسله للمعلّم" />
                               <button className="btn btn--gold btn--sm" onClick={() => submitAnswer(t)}>إرسال الحل</button>
                             </div>
                           )}
@@ -329,7 +428,7 @@ function StudentInner() {
                       {!exams.length ? (
                         <tr><td colSpan="4" className="schedule__empty">لا توجد اختبارات بعد.</td></tr>
                       ) : exams.map((x) => (
-                        <tr key={x.id}><td>{fmtD(x.date)}</td><td>{x.title}</td><td>{x.score === "" || x.score == null ? "—" : `${x.score} / ${x.max || 100}`}</td><td>{x.note || "—"}</td></tr>
+                        <tr key={x.id}><td>{fmtD(x.date)}</td><td>{x.title}</td><td>{fmtScore(x.score, x.max || 100)}</td><td>{x.note || "—"}</td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -362,10 +461,10 @@ function StudentInner() {
                       <h3>{me.name}</h3>
                       <dl className="idcard__dl">
                         <div><dt>البرنامج</dt><dd>{me.program || "—"}</dd></div>
-                        <div><dt>المشرف</dt><dd>{me.supervisor || "لم يُعيَّن بعد"}</dd></div>
+                        <div><dt>المعلّم</dt><dd>{me.supervisor || "لم يُعيَّن بعد"}</dd></div>
                         {me.email && <div><dt>البريد</dt><dd>{me.email}</dd></div>}
                         {me.phone && <div><dt>الهاتف</dt><dd>{me.phone}</dd></div>}
-                        <div><dt>نسبة الإنجاز</dt><dd>{percent}% ({totalJuz} جزء)</dd></div>
+                        <div><dt>نسبة الإنجاز</dt><dd>{fmtPct(percent)} ({fmtJuz(totalJuz)})</dd></div>
                         {joinDate && <div><dt>تاريخ الانضمام</dt><dd>{fmtD(joinDate)}</dd></div>}
                       </dl>
                     </div>
@@ -383,8 +482,8 @@ function StudentInner() {
           {panel === "teachers" && (
             <section className="admin-panel active">
               <div className="admin-card">
-                <h2>بطاقة المشرف</h2>
-                <p className="muted">المشرف المسؤول عن متابعتك في المقرأة.</p>
+                <h2>بطاقة المعلّم</h2>
+                <p className="muted">المعلّم/ة المسؤول/ة عن متابعتك في المقرأة.</p>
                 {sup && sup.name ? (
                   <div className="teacher-card teacher-card--lead">
                     <div className="teacher-card__photo">
@@ -392,7 +491,7 @@ function StudentInner() {
                     </div>
                     <div className="teacher-card__info">
                       <b>{sup.name}</b>
-                      <span className="teacher-card__role">المشرف المسؤول</span>
+                      <span className="teacher-card__role">{sup.role || "معلّم/ة"}</span>
                       {sup.phone ? (
                         <a className="teacher-card__link" href={"tel:" + String(sup.phone).replace(/\s/g, "")}>📞 {sup.phone}</a>
                       ) : (
@@ -401,7 +500,7 @@ function StudentInner() {
                     </div>
                   </div>
                 ) : (
-                  <p className="schedule__empty">لم يُعيَّن لك مشرف بعد — سيظهر هنا فور تعيينه.</p>
+                  <p className="schedule__empty">لم يُعيَّن لك معلّم بعد — سيظهر هنا فور تعيينه.</p>
                 )}
               </div>
 
@@ -437,15 +536,15 @@ function StudentInner() {
             <section className="admin-panel active">
               <div className="admin-card">
                 <div className="admin-head-row">
-                  <div><h2>مواعيدي الأسبوعية</h2><p className="muted">{me.program ? "مواعيد برنامج «" + me.program + "» والمواعيد العامة." : "المواعيد العامة للمقرأة."}</p></div>
+                  <div><h2>مواعيدي الأسبوعية</h2><p className="muted">{me.supervisor ? "حلقات معلّمك «" + me.supervisor + "»" + (me.program ? " وبرنامج «" + me.program + "»." : ".") : (me.program ? "مواعيد برنامج «" + me.program + "» والمواعيد العامة." : "المواعيد العامة للمقرأة.")}</p></div>
                   {mine.length > 0 && <button className="btn btn--gold btn--sm" onClick={() => downloadICS(mine, "مواعيد-" + (me.program || "المقرأة") + ".ics")}>📅 أضف كل مواعيدي إلى تقويمي</button>}
                 </div>
                 <div className="admin-table-wrap">
                   <table className="admin-table">
-                    <thead><tr><th>اليوم</th><th>الوقت</th><th>الحلقة / الدرس</th><th>النوع</th><th>المعلّم</th><th>تقويم</th></tr></thead>
+                    <thead><tr><th>اليوم</th><th>الوقت</th><th>الحلقة أو الدرس</th><th>النوع</th><th>المعلّم</th><th>تقويم</th></tr></thead>
                     <tbody>
                       {!mine.length ? (
-                        <tr><td colSpan="6" className="schedule__empty">لا توجد مواعيد مرتبطة ببرنامجك بعد.</td></tr>
+                        <tr><td colSpan="6" className="schedule__empty">لا توجد مواعيد مرتبطة بمعلّمك بعد — ستظهر هنا فور إضافتها.</td></tr>
                       ) : mine.map((e) => (
                         <tr key={e.id}>
                           <td>{e.day}</td>
@@ -467,15 +566,15 @@ function StudentInner() {
           {panel === "messages" && (
             <section className="admin-panel active">
               <div className="admin-card">
-                <h2>التواصل مع المشرف</h2>
-                <p className="muted">{me.supervisor ? "مشرفك: " + me.supervisor : "ستصل رسالتك إلى مشرفك المسؤول."}{supPhone && <> · <a href={"tel:" + supPhone.replace(/\s/g, "")} style={{ color: "var(--gold-300)" }}>📞 اتصال مباشر</a></>}</p>
+                <h2>التواصل مع المعلّم</h2>
+                <p className="muted">{me.supervisor ? "معلّمك: " + me.supervisor : "ستصل رسالتك إلى معلّمك المسؤول."}{supPhone && <> · <a href={"tel:" + supPhone.replace(/\s/g, "")} style={{ color: "var(--gold-300)" }}>📞 اتصال مباشر</a></>}</p>
                 <div className="msg-thread">
                   {!messages.length ? (
-                    <p className="schedule__empty">ابدأ المحادثة مع مشرفك — اكتب سؤالك أو ملاحظتك بالأسفل.</p>
+                    <p className="schedule__empty">ابدأ المحادثة مع معلّمك — اكتب سؤالك أو ملاحظتك بالأسفل.</p>
                   ) : messages.map((m) => (
                     <div className={"msg msg--" + (m.from === "student" ? "me" : "sup")} key={m.id}>
                       <div className="msg__bubble">
-                        <span className="msg__who">{m.from === "student" ? "أنا" : "المشرف"}</span>
+                        <span className="msg__who">{m.from === "student" ? "أنا" : "المعلّم"}</span>
                         <p>{m.text}</p>
                         <span className="msg__time">{fmtDT(m.date)}</span>
                       </div>
@@ -483,7 +582,7 @@ function StudentInner() {
                   ))}
                 </div>
                 <form className="msg-form" onSubmit={sendMessage}>
-                  <textarea rows="2" value={msgText} onChange={(e) => setMsgText(e.target.value)} placeholder="اكتب رسالة لمشرفك…" />
+                  <textarea rows="2" value={msgText} onChange={(e) => setMsgText(e.target.value)} placeholder="اكتب رسالة لمعلّمك…" />
                   <button type="submit" className="btn btn--gold btn--sm">إرسال</button>
                 </form>
               </div>
@@ -506,13 +605,13 @@ function StudentInner() {
                       {me.email ? " · " + me.email : ""}
                       {me.phone ? " · " + me.phone : ""}
                     </p>
-                    <p className="muted">المشرف: {me.supervisor || "لم يُعيَّن بعد"}{supPhone && <> · <a href={"tel:" + supPhone.replace(/\s/g, "")} style={{ color: "var(--gold-300)" }}>📞 تواصل</a></>}</p>
+                    <p className="muted">المعلّم: {me.supervisor || "لم يُعيَّن بعد"}{supPhone && <> · <a href={"tel:" + supPhone.replace(/\s/g, "")} style={{ color: "var(--gold-300)" }}>📞 تواصل</a></>}</p>
                   </div>
                 </div>
               </div>
               <div className="admin-card">
                 <h2>شهادتي</h2>
-                <p className="muted">أصدر شهادة إنجازك الحالية (نسبة الإنجاز {percent}%).</p>
+                <p className="muted">أصدر شهادة إنجازك الحالية (نسبة الإنجاز {fmtPct(percent)}).</p>
                 <button className="btn btn--gold btn--sm" onClick={viewCertificate}>🏅 عرض / طباعة شهادتي</button>
               </div>
             </section>
