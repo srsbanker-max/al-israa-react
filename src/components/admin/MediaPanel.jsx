@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import Store from "../../lib/store.js";
-import { putAudioBlob, getAudioObjectUrl, deleteAudioBlob } from "../../lib/audioStorage.js";
+import { persistLocal, apiAdd, apiPatch, apiRemove, apiWipe, rememberDeleted } from "../../lib/persist.js";
+import { getAudioObjectUrl, deleteAudioBlob } from "../../lib/audioStorage.js";
+import { uploadFile, MAX_UPLOAD_MB, isPublicFileUrl } from "../../lib/upload.js";
 import { DriveShareHelp } from "../DriveAudioPlayer.jsx";
-import { MEDIA_CATS, MEDIA_CAT_IDS, MEDIA_DEFAULT_ICONS, mediaCatLabel, normalizeAudioUrl, extractGoogleDriveId, googleDriveViewUrl, isGoogleDriveUrl } from "../../lib/media.js";
+import { MEDIA_CAT_IDS, MEDIA_DEFAULT_ICONS, mediaCatLabel, normalizeAudioUrl, extractGoogleDriveId, googleDriveViewUrl, isGoogleDriveUrl, hasPlayableMedia } from "../../lib/media.js";
 
 const EMPTY = {
   cat: "podcast",
@@ -18,8 +20,17 @@ const EMPTY = {
 };
 
 const AUDIO_CATS = new Set(["audio", "podcast"]);
-const MAX_AUDIO_MB = 22;
+const MAX_AUDIO_MB = MAX_UPLOAD_MB;
 const MAX_AUDIO_BYTES = MAX_AUDIO_MB * 1024 * 1024;
+const AUDIO_FILE_RE = /\.(mp3|wav|ogg|oga|m4a|aac|opus|weba)$/i;
+const VIDEO_FILE_RE = /\.(mp4|webm|ogv|mov|m4v)$/i;
+
+function isAudioFile(file) {
+  return !!(file && (/^audio\//i.test(file.type) || AUDIO_FILE_RE.test(file.name)));
+}
+function isVideoFile(file) {
+  return !!(file && (/^video\//i.test(file.type) || VIDEO_FILE_RE.test(file.name)));
+}
 
 function emptyForCat(cat) {
   return { ...EMPTY, cat, icon: MEDIA_DEFAULT_ICONS[cat] || "📻" };
@@ -31,6 +42,7 @@ export default function MediaPanel({ items, reload, toast }) {
   const [editId, setEditId] = useState("");
   const [previewSrc, setPreviewSrc] = useState("");
   const audioRef = useRef(null);
+  const videoRef = useRef(null);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
   useEffect(() => {
@@ -48,7 +60,7 @@ export default function MediaPanel({ items, reload, toast }) {
         return;
       }
       const raw = String(form.audio || "").trim();
-      if (raw.startsWith("data:") || /^https?:\/\//i.test(raw)) {
+      if (isPublicFileUrl(raw)) {
         if (alive) setPreviewSrc(normalizeAudioUrl(raw));
       } else if (alive) {
         setPreviewSrc("");
@@ -75,24 +87,39 @@ export default function MediaPanel({ items, reload, toast }) {
   async function onAudioFile(e) {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
-    const okType = file.type === "audio/mpeg" || file.type === "audio/mp3" || /\.mp3$/i.test(file.name);
-    if (!okType) { toast("يرجى اختيار ملف MP3"); return; }
+    if (!isAudioFile(file)) { toast("يرجى اختيار ملف صوتي: MP3 أو M4A أو WAV أو OGG"); return; }
     if (file.size > MAX_AUDIO_BYTES) {
-      toast("الملف أكبر من " + MAX_AUDIO_MB + "MB — ارفعه على استضافة والصق الرابط");
+      toast("الملف أكبر من " + MAX_AUDIO_MB + "MB — ارفعه على Google Drive والصق الرابط");
       return;
     }
     try {
-      const id = "aud_" + Date.now();
-      await putAudioBlob(id, file);
+      toast("جارٍ رفع الصوت إلى الخادم…");
+      const up = await uploadFile(file, "media");
       const saved = editId ? items.find((m) => m.id === editId) : null;
       const oldRef = form.audioRef;
-      if (oldRef && oldRef !== id && oldRef !== saved?.audioRef) {
-        await deleteAudioBlob(oldRef);
-      }
-      setForm((f) => ({ ...f, audio: "", audioRef: id }));
-      toast("تم تحميل MP3 — اضغط «نشر» لحفظ المحاضرة");
-    } catch {
-      toast("تعذّر حفظ الملف — جرّب رابط MP3 مباشرًا");
+      if (oldRef && oldRef !== saved?.audioRef) await deleteAudioBlob(oldRef);
+      setForm((f) => ({ ...f, audio: up.url, audioRef: "" }));
+      toast("تم رفع الصوت — اضغط «نشر» ليظهر للزوار ويُشغَّل مباشرة");
+    } catch (err) {
+      toast((err && err.message) || "تعذّر رفع الصوت إلى الخادم. أعد المحاولة أو الصق رابطًا عامًا.");
+    }
+  }
+
+  async function onVideoFile(e) {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    if (!isVideoFile(file)) { toast("يرجى اختيار فيديو MP4 أو WebM"); return; }
+    if (file.size > MAX_AUDIO_BYTES) {
+      toast("الملف أكبر من " + MAX_AUDIO_MB + "MB — ارفعه على يوتيوب أو Drive والصق الرابط");
+      return;
+    }
+    try {
+      toast("جارٍ رفع الفيديو إلى الخادم…");
+      const up = await uploadFile(file, "media");
+      setForm((f) => ({ ...f, video: up.url }));
+      toast("تم رفع الفيديو — اضغط «نشر» ليظهر للزوار ويُشغَّل مباشرة");
+    } catch (err) {
+      toast((err && err.message) || "تعذّر رفع الفيديو — الصق رابط يوتيوب أو MP4");
     }
   }
 
@@ -115,17 +142,27 @@ export default function MediaPanel({ items, reload, toast }) {
       arT: form.arT.trim(),
       enT: form.enT.trim(),
       audio: form.audio.trim(),
-      audioRef: form.audioRef || "",
+      audioRef: isPublicFileUrl(form.audio) ? "" : (form.audioRef || ""),
       video: form.video.trim(),
       link: form.link.trim(),
     };
     if (!entry.ar) { toast("اكتب عنوان المحتوى بالعربية"); return; }
-    if (entry.cat === "audio" && !entry.audio && !entry.audioRef && !entry.link) {
-      toast("أضف رابط MP3 أو Google Drive أو ارفع ملفًا للمحاضرة الصوتية");
+    const hasPublicAudio = isPublicFileUrl(entry.audio) || isGoogleDriveUrl(entry.audio) || isGoogleDriveUrl(entry.link);
+    const hasPublicVideo = isPublicFileUrl(entry.video) || /youtube|youtu\.be/i.test(entry.video);
+    if (entry.cat === "audio" && !hasPublicAudio) {
+      toast("ارفع ملف الصوت إلى الخادم أو الصق رابطًا عامًا قبل النشر — وإلا لن يستطيع الزوار الاستماع");
       return;
     }
-    if (entry.cat === "video" && !entry.video && !entry.link) {
-      toast("أضف رابط فيديو (يوتيوب أو MP4) أو رابطًا خارجيًا");
+    if (entry.cat === "podcast" && !hasPublicAudio && !hasPublicVideo && !entry.link) {
+      toast("أضف ملفًا صوتيًا أو رابطًا للبودكاست قبل النشر");
+      return;
+    }
+    if (entry.cat === "video" && !hasPublicVideo && !hasPublicAudio && !entry.link) {
+      toast("ارفع فيديو أو الصق رابط يوتيوب/MP4 قبل النشر");
+      return;
+    }
+    if (entry.cat === "activity" && !hasPublicAudio && !hasPublicVideo && !entry.link) {
+      toast("أضف صوتًا أو فيديو أو رابطًا لنشاط المقرأة قبل النشر");
       return;
     }
     if (editId) {
@@ -133,11 +170,15 @@ export default function MediaPanel({ items, reload, toast }) {
       if (prev?.audioRef && prev.audioRef !== entry.audioRef) {
         deleteAudioBlob(prev.audioRef);
       }
-      Store.updateMedia(editId, entry);
-      toast("تم تحديث المحتوى");
+      persistLocal(() => Store.updateMedia(editId, entry), () => apiPatch("media", editId, { ...entry, id: editId }));
+      toast("تم تحديث المحتوى على الموقع");
     } else {
-      Store.addMedia(entry);
-      toast("تمت الإضافة إلى «" + mediaCatLabel(entry.cat) + "»");
+      const withId = { ...entry, id: "med" + Date.now() };
+      persistLocal(() => Store.addMedia(withId), () => apiAdd("media", withId));
+      toast("نُشر في «" + mediaCatLabel(entry.cat) + "» على الموقع");
+    }
+    if (entry.audioRef && !isPublicFileUrl(entry.audio)) {
+      toast("الملف الصوتي لم يُرفع للخادم بعد. ارفع الملف من جديد حتى يسمعه الزوار.");
     }
     resetForm(false);
     reload();
@@ -167,6 +208,7 @@ export default function MediaPanel({ items, reload, toast }) {
     setEditId("");
     setPreviewSrc("");
     if (audioRef.current) audioRef.current.value = "";
+    if (videoRef.current) videoRef.current.value = "";
     if (clearFilter) setFilter("all");
   }
 
@@ -179,26 +221,37 @@ export default function MediaPanel({ items, reload, toast }) {
     const item = items.find((m) => m.id === id);
     if (item?.audioRef) await deleteAudioBlob(item.audioRef);
     Store.removeMedia(id);
-    reload();
+    try {
+      await apiRemove("media", id);
+    } catch (e) {
+      console.warn("[media] delete failed:", e && e.message ? e.message : e);
+    }
+    await reload();
     toast("تم الحذف");
   }
 
-  function resetAll() {
-    if (!confirm("استعادة محتوى المركز الإعلامي الافتراضي؟")) return;
-    Store.resetMedia();
-    reload();
-    toast("تمت الاستعادة");
+  async function resetAll() {
+    if (!confirm("حذف كل محتوى المركز الإعلامي؟")) return;
+    items.forEach((m) => { if (m && m.id) rememberDeleted("media", m.id); });
+    Store.saveMedia([]);
+    try {
+      await apiWipe("media");
+    } catch (e) {
+      console.warn("[media] wipe failed:", e && e.message ? e.message : e);
+    }
+    await reload();
+    toast("تم مسح المركز الإعلامي");
   }
 
-  const needsAudio = AUDIO_CATS.has(form.cat);
-  const needsVideo = form.cat === "video";
+  const needsAudio = true;
+  const needsVideo = true;
   const filtered = filter === "all" ? items : items.filter((m) => m.cat === filter);
   const counts = MEDIA_CAT_IDS.reduce((acc, id) => {
     acc[id] = items.filter((m) => m.cat === id).length;
     return acc;
   }, {});
 
-  const audioUrlValue = /^https?:\/\//i.test(form.audio) && !form.audio.startsWith("data:")
+  const audioUrlValue = isPublicFileUrl(form.audio) && !form.audio.startsWith("data:")
     ? form.audio
     : "";
 
@@ -210,7 +263,7 @@ export default function MediaPanel({ items, reload, toast }) {
         <div className="admin-head-row">
           <div>
             <h2>المركز الإعلامي</h2>
-            <p className="muted">أضف محتوى في أي خانة: بودكاست، محاضرات صوتية، فيديوهات، قصص نجاح، أو مجلس ختم — يظهر مباشرةً في الموقع.</p>
+            <p className="muted">ارفع أي صوت أو فيديو من جهازك ثم اضغط «نشر» — يظهر للزوار ويُشغَّل مباشرة (استماع أو مشاهدة). إن كان العنصر منشورًا بلا ملف، عدّله وأعد الرفع.</p>
           </div>
         </div>
         <div className="admin-subtabs">
@@ -255,14 +308,14 @@ export default function MediaPanel({ items, reload, toast }) {
             <>
               <div className="field field--full">
                 <label>{form.cat === "audio" ? "رابط MP3 (مطلوب للمحاضرة)" : "رابط MP3 (اختياري للبودكاست)"}</label>
-                <input type="url" value={audioUrlValue} onChange={onAudioUrlChange} placeholder="https://example.com/audio.mp3 أو https://drive.google.com/file/d/..." dir="ltr" />
+                <input type="text" value={audioUrlValue} onChange={onAudioUrlChange} placeholder="https://... أو /uploads/media/... أو رابط Google Drive" dir="ltr" />
                 <span className="muted" style={{ fontSize: ".8rem", marginTop: 4, display: "block" }}>
-                  {"يدعم رابط MP3 مباشر أو رابط Google Drive — أو ارفع ملف MP3 (حتى " + MAX_AUDIO_MB + "MB)"}
+                  {"ارفع الملف من جهازك (MP3 / M4A / WAV حتى " + MAX_AUDIO_MB + "MB) ليُحفظ على الخادم ويُشغَّل للزوار، أو الصق رابطًا عامًا"}
                 </span>
               </div>
               <div className="field field--full">
-                <label>رفع ملف MP3</label>
-                <input ref={audioRef} type="file" accept="audio/mpeg,audio/mp3,.mp3" onChange={onAudioFile} />
+                <label>رفع ملف صوتي (MP3 / M4A / WAV)</label>
+                <input ref={audioRef} type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac,.opus" onChange={onAudioFile} />
                 {previewSrc && !drivePreviewId && (
                   <div className="media-admin__preview">
                     <audio controls preload="metadata" src={previewSrc} />
@@ -294,16 +347,22 @@ export default function MediaPanel({ items, reload, toast }) {
           )}
 
           {needsVideo && (
-            <div className="field field--full">
-              <label>رابط الفيديو (يوتيوب أو MP4)</label>
-              <input type="url" value={form.video} onChange={set("video")} placeholder="https://youtube.com/watch?v=... أو https://site.com/video.mp4" dir="ltr" />
-            </div>
+            <>
+              <div className="field field--full">
+                <label>رابط الفيديو (يوتيوب أو MP4)</label>
+                <input type="text" value={form.video} onChange={set("video")} placeholder="https://youtube.com/watch?v=... أو /uploads/media/....mp4" dir="ltr" />
+              </div>
+              <div className="field field--full">
+                <label>أو رفع فيديو MP4 (حتى {MAX_AUDIO_MB}MB)</label>
+                <input ref={videoRef} type="file" accept="video/mp4,video/webm,.mp4,.webm" onChange={onVideoFile} />
+              </div>
+            </>
           )}
 
-          {(form.cat === "story" || form.cat === "khatm" || form.cat === "video" || needsAudio) && (
+          {(form.cat === "story" || form.cat === "khatm" || form.cat === "video" || form.cat === "audio" || form.cat === "podcast" || form.cat === "activity") && (
             <div className="field field--full">
-              <label>{needsAudio ? "رابط احتياطي لفتح المحاضرة (اختياري)" : "رابط خارجي (اختياري)"}</label>
-              <input type="url" value={form.link} onChange={set("link")} placeholder="https://..." dir="ltr" />
+              <label>{AUDIO_CATS.has(form.cat) ? "رابط احتياطي لفتح المحاضرة (اختياري)" : "رابط خارجي (اختياري)"}</label>
+              <input type="text" value={form.link} onChange={set("link")} placeholder="https://..." dir="ltr" />
               {needsAudio && (
                 <span className="muted" style={{ fontSize: ".8rem", marginTop: 4, display: "block" }}>
                   يمكن لصق رابط Google Drive أو MP3 مباشر إذا فضّلت عدم الرفع من الجهاز.
@@ -325,7 +384,7 @@ export default function MediaPanel({ items, reload, toast }) {
             <h2>المحتوى المنشور{filter !== "all" ? " — " + mediaCatLabel(filter) : ""}</h2>
             <p className="muted">{filtered.length} عنصرًا</p>
           </div>
-          <button className="btn btn--gold-outline btn--sm" onClick={resetAll}>استعادة الافتراضي</button>
+          <button className="btn btn--gold-outline btn--sm" onClick={resetAll}>مسح الكل</button>
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
@@ -340,10 +399,9 @@ export default function MediaPanel({ items, reload, toast }) {
                   <td>{mediaCatLabel(m.cat)}</td>
                   <td><strong>{m.ar || m.en}</strong></td>
                   <td className="media-admin__attach">
-                    {(m.audio || m.audioRef || isGoogleDriveUrl(m.link) || isGoogleDriveUrl(m.audio)) && <span title="صوت">🔊</span>}
-                    {m.video && <span title="فيديو">🎬</span>}
+                    {(m.audio || m.audioRef || isGoogleDriveUrl(m.link) || isGoogleDriveUrl(m.audio) || m.video) && <span title="مرفق">{m.video ? "🎬" : "🔊"}</span>}
                     {m.link && <span title="رابط">🔗</span>}
-                    {!m.audio && !m.audioRef && !m.video && !m.link && !isGoogleDriveUrl(m.audio) && !isGoogleDriveUrl(m.link) && <span className="muted">—</span>}
+                    {!hasPlayableMedia(m) && <span className="muted">بلا تشغيل — أعد الرفع</span>}
                   </td>
                   <td style={{ whiteSpace: "nowrap" }}>
                     <button className="icon-btn" title="تعديل" onClick={() => edit(m)}>✎</button>

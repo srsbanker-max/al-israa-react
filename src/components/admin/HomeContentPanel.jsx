@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Store from "../../lib/store.js";
+import { persistHomeContent } from "../../lib/persist.js";
 import { HOME_SECTIONS, DEFAULT_HOME_CONTENT, homeSectionLabel } from "../../lib/homeContent.js";
+import { HOME_CONTENT_TAB_GROUPS } from "../../lib/siteMenuAdmin.js";
 import { listKeyForTab, emptyItem, NO_LIST_TABS, PREVIEW_ANCHORS } from "./homeContentAdminHelpers.js";
 
 function Field({ label, value, onChange, full, rows, type = "text", placeholder }) {
@@ -37,12 +39,24 @@ function ListTable({ cols, rows, onEdit, onRemove, emptyLabel }) {
   );
 }
 
-export default function HomeContentPanel({ toast }) {
-  const [tab, setTab] = useState("word");
+export default function HomeContentPanel({ toast, initialTab }) {
+  const [tab, setTab] = useState(() => {
+    if (initialTab && HOME_SECTIONS.some((s) => s.id === initialTab)) return initialTab;
+    return "about";
+  });
   const [content, setContent] = useState(() => Store.getHomeContent());
   const [itemForm, setItemForm] = useState(null);
   const [itemEditId, setItemEditId] = useState("");
   const [listMode, setListMode] = useState("perks");
+
+  useEffect(() => {
+    if (!initialTab) return;
+    if (!HOME_SECTIONS.some((s) => s.id === initialTab)) return;
+    setTab(initialTab);
+    setListMode("perks");
+    setItemForm(null);
+    setItemEditId("");
+  }, [initialTab]);
 
   const section = HOME_SECTIONS.find((s) => s.id === tab) || HOME_SECTIONS[0];
   const sec = content[tab] || {};
@@ -53,8 +67,8 @@ export default function HomeContentPanel({ toast }) {
 
   function saveAll(e) {
     e.preventDefault();
-    Store.saveHomeContent(content);
-    toast("تم حفظ محتوى الصفحة الرئيسية");
+    persistHomeContent(content);
+    toast("تم حفظ محتوى الصفحة الرئيسية على الموقع");
   }
 
   function resetSection() {
@@ -278,7 +292,7 @@ export default function HomeContentPanel({ toast }) {
         </form>
       );
     }
-    if (tab === "policies" || tab === "privacy") {
+    if (tab === "policies" || tab === "privacy" || tab === "huffaz") {
       return (
         <form className="admin-form home-admin__item-form" onSubmit={saveItem}>
           <Field label="عنوان البند (عربي)" value={itemForm.ar} onChange={set("ar")} full />
@@ -508,7 +522,7 @@ export default function HomeContentPanel({ toast }) {
         </>
       );
     }
-    if (["schedule", "honor", "media", "blog", "library", "testimonials"].includes(tab)) {
+    if (["schedule", "honor", "media", "blog", "library", "mushaf", "qiraat", "uthmani", "tarajim", "muhaffiz", "reflections", "memorizers", "isnad", "testimonials"].includes(tab)) {
       return (
         <>
           <Field label="العنوان الفرعي (عربي)" value={sec.eyebrowAr} onChange={set("eyebrowAr")} />
@@ -526,6 +540,28 @@ export default function HomeContentPanel({ toast }) {
           {tab === "media" && <p className="muted home-admin__note">المحتوى الإعلامي من لوحة «المركز الإعلامي».</p>}
           {tab === "blog" && <p className="muted home-admin__note">المقالات من لوحة «المدوّنة».</p>}
           {tab === "library" && <p className="muted home-admin__note">موارد المكتبة من لوحة «المكتبة».</p>}
+          {tab === "mushaf" && <p className="muted home-admin__note">المصحف المحفظ يعمل تلقائياً على الصفحة الرئيسية؛ هنا تعدّل العناوين فقط.</p>}
+          {tab === "qiraat" && <p className="muted home-admin__note">مصحف القراءات العشر يعمل تلقائياً؛ هنا تعدّل العناوين فقط.</p>}
+          {tab === "uthmani" && <p className="muted home-admin__note">المصحف العثماني بالقراءات يعمل تلقائياً؛ هنا تعدّل العناوين فقط.</p>}
+          {tab === "tarajim" && <p className="muted home-admin__note">أصول وتراجم القراء تعمل تلقائياً؛ هنا تعدّل العناوين فقط.</p>}
+          {tab === "muhaffiz" && <p className="muted home-admin__note">المحفّظ الذاتي يعمل تلقائياً تحت المصحف؛ هنا تعدّل العناوين فقط.</p>}
+          {tab === "reflections" && <p className="muted home-admin__note">محتوى التأملات من لوحة «تأملات قرآنية».</p>}
+          {tab === "memorizers" && <p className="muted home-admin__note">محتوى «نماذج من حفاظ المقرأة» من لوحة الإدارة بنفس الاسم.</p>}
+          {tab === "isnad" && <p className="muted home-admin__note">محتوى «قراءات في السند المتصل» من لوحة الإدارة بنفس الاسم.</p>}
+          {tab === "testimonials" && <p className="muted home-admin__note">تقييمات الزوار من النموذج العام تُدار من لوحة «التقييمات». هنا تعدّل العناوين والاقتباسات المميزة فقط.</p>}
+        </>
+      );
+    }
+    if (tab === "huffaz") {
+      return (
+        <>
+          <Field label="العنوان الصغير (عربي)" value={sec.eyebrowAr} onChange={set("eyebrowAr")} />
+          <Field label="Eyebrow (English)" value={sec.eyebrowEn} onChange={set("eyebrowEn")} />
+          <Field label="العنوان (عربي)" value={sec.titleAr} onChange={set("titleAr")} full />
+          <Field label="Title (English)" value={sec.titleEn} onChange={set("titleEn")} full />
+          <Field label="المقدّمة (عربي)" value={sec.leadAr} onChange={set("leadAr")} full rows={2} />
+          <Field label="Lead (English)" value={sec.leadEn} onChange={set("leadEn")} full rows={2} />
+          <p className="muted home-admin__note">اكتب كل بند في سطر مستقل بصيغة «العنوان: الشرح» ليظهر العنوان بخط عريض.</p>
         </>
       );
     }
@@ -664,7 +700,7 @@ export default function HomeContentPanel({ toast }) {
     if (tab === "links") cols = [{ key: "ar", label: "الرابط" }, { key: "url", label: "URL", render: (r) => (r.url || "").slice(0, 30) }];
     if (tab === "testimonials") cols = [{ key: "name", label: "الاسم" }, { key: "ar", label: "الاقتباس", render: (r) => (r.ar || "").slice(0, 40) }];
     if (tab === "online") cols = [{ key: "h", label: "الميزة" }];
-    if (tab === "policies" || tab === "privacy") cols = [{ key: "ar", label: "البند" }];
+    if (tab === "policies" || tab === "privacy" || tab === "huffaz") cols = [{ key: "ar", label: "البند" }];
     if (tab === "chat") cols = [{ key: "ar", label: "السؤال السريع" }];
 
     return (
@@ -684,20 +720,31 @@ export default function HomeContentPanel({ toast }) {
   return (
     <section className="admin-panel active">
       <div className="admin-card">
-        <h2>محتوى الصفحة الرئيسية</h2>
-        <p className="muted">تحكم في <strong>كل</strong> نصوص وبنود الصفحة الرئيسية — العناوين، الكورسات الصيفية، اللوائح، سياسة الخصوصية، آراء الطلاب، المساعد، وغيرها. المحتوى الديناميكي (الجدول، المكتبة، الشهادات…) يُدار من لوحاته الخاصة.</p>
+        <h2>محتوى أقسام الموقع</h2>
+        <p className="muted">عدّل نصوص وبنود الموقع مرتّبة كما في القائمة: المقرأة، البرامج، المحتوى، واللوائح. المحتوى الديناميكي (الجدول، المكتبة، المدوّنة…) يُدار أيضاً من لوحاته الخاصة في الشريط الجانبي.</p>
 
-        <div className="media__tabs home-admin__tabs">
-          {HOME_SECTIONS.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              className={"media__tab" + (tab === s.id ? " active" : "")}
-              onClick={() => { setTab(s.id); setListMode("perks"); cancelItem(); }}
-            >
-              {s.ar}
-            </button>
-          ))}
+        <div className="home-admin__groups">
+          {HOME_CONTENT_TAB_GROUPS.map((g) => {
+            const secs = g.tabs.map((id) => HOME_SECTIONS.find((s) => s.id === id)).filter(Boolean);
+            if (!secs.length) return null;
+            return (
+              <div className="home-admin__group" key={g.ar}>
+                <span className="home-admin__group-label">{g.ar}</span>
+                <div className="media__tabs home-admin__tabs">
+                  {secs.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      className={"media__tab" + (tab === s.id ? " active" : "")}
+                      onClick={() => { setTab(s.id); setListMode("perks"); cancelItem(); }}
+                    >
+                      {s.ar}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
         </div>
 
         <p className="muted home-admin__hint">{section.hint}</p>

@@ -57,9 +57,18 @@ export default function DriveAudioPlayer({ source, en }) {
 
   return (
     <>
-      <DriveShareHelp en={en} />
+      {source.previewUrl && (
+        <div className="media__video media__video--audio">
+          <iframe
+            src={source.previewUrl}
+            title={en ? "Audio from Google Drive" : "صوت من Google Drive"}
+            allow="autoplay"
+            allowFullScreen
+          />
+        </div>
+      )}
 
-      {!failed && candidates[idx] && (
+      {!source.previewUrl && !failed && candidates[idx] && (
         <>
           <audio
             key={candidates[idx]}
@@ -78,11 +87,11 @@ export default function DriveAudioPlayer({ source, en }) {
         </>
       )}
 
-      {failed && (
+      {failed && !source.previewUrl && (
         <p className="media__audio-err">
           {en
-            ? "Audio could not load. The Drive file is probably not shared publicly — follow the steps above, or upload MP3 in admin."
-            : "تعذّر تحميل الصوت — غالبًا الملف غير مشارَك للعامة. اتبع الخطوات أعلاه، أو ارفع MP3 من لوحة الإدارة."}
+            ? "Audio could not load. Share the Drive file with «Anyone with the link», or upload the file in admin."
+            : "تعذّر تحميل الصوت. اجعل ملف Drive عامًا أو ارفع الملف مباشرة من لوحة الإدارة."}
         </p>
       )}
 
@@ -92,7 +101,7 @@ export default function DriveAudioPlayer({ source, en }) {
         target="_blank"
         rel="noopener noreferrer"
       >
-        {en ? "Check sharing in Google Drive ↗" : "تحقق من المشاركة في Google Drive ↗"}
+        {en ? "Open in Google Drive ↗" : "فتح في Google Drive ↗"}
       </a>
     </>
   );

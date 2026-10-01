@@ -4,7 +4,7 @@ import Store from "../../lib/store.js";
 /* قيم قالب الشهادة الافتراضية من الإعدادات */
 export function certDefaults(s = Store.getSettings()) {
   return {
-    academyName: s.academyName || "مقرأة الإسراء العالمية",
+    academyName: s.academyName || "أكاديمية و مقرأة الإسراء العالمية",
     academySub: s.certAcademySub ?? "لتعليم وتحفيظ القرآن الكريم",
     title: s.certTitle ?? "",
     leadSuffix: s.certLeadSuffix ?? "بتقديرٍ واعتزازٍ بأن الأخ/ت:",
@@ -20,6 +20,7 @@ export function certDefaults(s = Store.getSettings()) {
 export function buildCertOpts(f) {
   return {
     name: f.name,
+    studentNo: f.studentNo || "",
     region: f.region,
     juzText: f.juzText,
     grade: f.grade,
@@ -54,7 +55,8 @@ export default function CertModal({ form, setForm, onSubmit, onClose, title = "�
         </div>
         <p className="muted">يمكنك تعديل أي حقل قبل الإصدار. اضغط «تعديل نص الشهادة» لتغيير العنوان والعبارات.</p>
         <div className="admin-form">
-          <div className="field field--full"><label>اسم الطالب/ة</label><input type="text" value={form.name} onChange={set("name")} /></div>
+          <div className="field"><label>اسم الطالب/ة</label><input type="text" value={form.name} onChange={set("name")} /></div>
+          <div className="field"><label>رقم الطالب</label><input type="text" inputMode="numeric" placeholder="يُملأ تلقائيًا من ملف الطالب" value={form.studentNo || ""} onChange={set("studentNo")} /></div>
           <div className="field"><label>المنطقة / الدولة</label><input type="text" placeholder="مثال: فلسطين - الخليل" value={form.region} onChange={set("region")} /></div>
           <div className="field"><label>التقدير</label><input type="text" placeholder="ممتاز" value={form.grade} onChange={set("grade")} /></div>
           <div className="field field--full"><label>الجزء المسرود</label><input type="text" placeholder="مثال: التاسع والعشرون والثلاثون" value={form.juzText} onChange={set("juzText")} /></div>

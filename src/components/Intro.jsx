@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { useApp } from "../context/AppContext.jsx";
 import { useHomeContent } from "../hooks/useHomeContent.js";
 import { homeText } from "../lib/homeContent.js";
+import { ayahAudioSrc } from "../lib/mushafPlayer.js";
 
-const RECITE_FALLBACK = "https://everyayah.com/data/Alafasy_128kbps/007204.mp3";
+const RECITE_FALLBACK = ayahAudioSrc("Alafasy_128kbps", 7, 204);
 
 export default function Intro({ onFinish }) {
   const { lang } = useApp();
@@ -236,7 +237,7 @@ export default function Intro({ onFinish }) {
           <div className="intro__stage">
             <div className="intro__halo" aria-hidden="true" />
             <div className="intro__logo-wrap">
-              <img src="/assets/logo.png" alt="شعار مقرأة الإسراء العالمية" className="intro__logo" />
+              <img src="/assets/logo.png" alt="شعار أكاديمية و مقرأة الإسراء العالمية" className="intro__logo" />
               <div className="intro__logo-glow" aria-hidden="true" />
               <div className="intro__page-rays" aria-hidden="true" />
             </div>
@@ -248,7 +249,11 @@ export default function Intro({ onFinish }) {
               <div className="enter-gate__ring" aria-hidden="true" />
               <img src="/assets/logo.png" alt="" className="enter-gate__logo" aria-hidden="true" />
               <h1 className="enter-gate__title">{en ? (i.titleEn || i.titleAr) : i.titleAr}</h1>
-              <p className="enter-gate__sub">{en ? (i.subEn || i.titleEn) : i.titleAr}</p>
+              <p className="enter-gate__sub">
+                {en
+                  ? (i.subEn || i.taglineEn || i.titleEn || "")
+                  : (i.taglineAr && i.taglineAr !== i.titleAr ? i.taglineAr : "")}
+              </p>
               <button className="enter-gate__btn" type="button" onClick={beginIntro}>
                 <span className="enter-gate__btn-text">{homeText("intro", "btn", en, home) || i.btnAr}</span>
                 <span className="enter-gate__btn-note">{homeText("intro", "btnNote", en, home) || i.btnNoteAr}</span>

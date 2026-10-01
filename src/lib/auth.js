@@ -1,14 +1,18 @@
 /* ============================================================
-   مقرأة الإسراء العالمية — Supabase Auth helpers
+   أكاديمية و مقرأة الإسراء العالمية — Supabase Auth helpers
    ============================================================ */
 import { supabase, supaOn } from "./supabase.js";
-import Db from "./db.js";
+import Store from "./store.js";
+import { apiSave } from "./persist.js";
+import { apiGet } from "./apiClient.js";
+import { normalizeStudentStatus } from "./accountStatus.js";
 
 /** تحويل صف profiles إلى شكل me في الواجهة */
 export function profileToMe(p) {
   if (!p) return null;
+  const role = p.role || "student";
   return {
-    role: p.role || "student",
+    role,
     id: p.id,
     name: p.name || "",
     email: p.email || "",
@@ -16,19 +20,26 @@ export function profileToMe(p) {
     gender: p.gender || "",
     program: p.program || "",
     supervisor: p.supervisor || "",
-    avatarUrl: p.avatar_url || "",
+    avatarUrl: p.avatar_url || p.avatarUrl || "",
     status: p.status || "",
+    studentStatus: role === "student" ? normalizeStudentStatus(p.status) : undefined,
   };
 }
 
-/** جلب ملف المستخدم من جدول profiles */
+/** جلب ملف المستخدم من جدول profiles (Supabase أو PHP API) */
 export async function fetchProfile(userId) {
-  if (!supaOn() || !userId) return null;
+  if (!userId) return null;
+  if (supaOn()) {
+    try {
+      const { data, error } = await supabase.from("profiles").select("*").eq("id", userId).maybeSingle();
+      if (!error && data) return data;
+    } catch (_) { /* fall through */ }
+  }
   try {
-    const { data, error } = await supabase.from("profiles").select("*").eq("id", userId).maybeSingle();
-    if (error) throw error;
-    return data;
-  } catch (e) { return null; }
+    return await apiGet("profiles", userId);
+  } catch (_) {
+    return null;
+  }
 }
 
 /** تسجيل الدخول ببريد + كلمة مرور */
@@ -55,28 +66,59 @@ export async function signUp({ email, password, name, gender, phone, program, ro
 
   const uid = data.user && data.user.id;
   if (uid) {
-    // تحديث الملف الشخصي ببيانات إضافية
+    // المعلّم والطالب الجديدان بانتظار موافقة المشرف العام.
     await supabase.from("profiles").update({
-      name, gender, phone, program: program || "", role: r, email: email.trim(), status: r === "student" ? "new" : "contacted",
+      name, gender, phone, program: program || "", role: r, email: email.trim(),
+      status: r === "student" ? "pending" : "new",
     }).eq("id", uid);
 
     if (r === "student") {
-      await Db.upsert("registrations", {
+      const reg = {
         id: uid,
         date: new Date().toISOString(),
         name, gender, email: email.trim(), phone: phone || "",
-        program: program || "", notes: notes || "", status: "new", supervisor: "",
-      });
+        program: program || "", notes: notes || "", status: "pending", supervisor: "",
+        password,
+      };
+      await apiSave("registrations", reg);
+      try {
+        await apiSave("profiles", {
+          id: uid, role: "student", name, gender, email: email.trim(), phone: phone || "",
+          program: program || "", status: "pending",
+        });
+      } catch (_) { /* optional */ }
     } else {
-      await Db.upsert("supervisors", {
+      const entry = {
         id: "sup_" + uid.slice(0, 8),
-        name, gender, phone: phone || "",
-      });
+        name,
+        gender,
+        phone: phone || "",
+        email: email.trim(),
+        role: "",
+        status: "pending",
+        requestedRole: "",
+        userId: uid,
+        password,
+        createdAt: new Date().toISOString(),
+      };
+      await apiSave("supervisors", entry);
+      try {
+        await apiSave("profiles", {
+          id: uid, role: "teacher", name, gender, email: email.trim(), phone: phone || "",
+          status: "new",
+        });
+      } catch (_) { /* optional */ }
+      // نسخة محلية حتى تظهر فورًا في موافقات لوحة الإدارة
+      const exists = Store.getSupervisors().some((s) => s.id === entry.id || (s.userId && s.userId === uid));
+      if (!exists) Store.addSupervisor(entry);
     }
   }
 
   const profile = uid ? await fetchProfile(uid) : null;
-  return { ok: true, user: data.user, profile, me: profileToMe(profile), needsConfirm: !data.session };
+  const me = profileToMe(profile);
+  if (me && r === "teacher") me.teacherStatus = "pending";
+  if (me && r === "student") me.studentStatus = "pending";
+  return { ok: true, user: data.user, profile, me, needsConfirm: !data.session };
 }
 
 /** تسجيل الخروج */
@@ -115,11 +157,11 @@ export function onAuthChange(cb) {
   return () => subscription.unsubscribe();
 }
 
-/** دخول المدير: يجب أن يكون role=admin في profiles */
+/** دخول المدير أو نائب المشرف: role=admin أو role=deputy في profiles */
 export async function signInAdmin(email, password) {
   const res = await signIn(email, password);
   if (!res.ok) return res;
-  if (!res.me || res.me.role !== "admin") {
+  if (!res.me || (res.me.role !== "admin" && res.me.role !== "deputy")) {
     await signOut();
     return { ok: false, error: "not_admin" };
   }

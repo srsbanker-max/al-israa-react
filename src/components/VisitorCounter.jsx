@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useApp } from "../context/AppContext.jsx";
 import { fmtNum } from "../lib/format.js";
 import { getVisitorCount, recordVisit, refreshVisitorCount, VISITOR_UPDATE } from "../lib/visitors.js";
+import { CONSENT_EVENT } from "../lib/consent.js";
 import { cloudOn } from "../lib/cloud.js";
 
 export default function VisitorCounter() {
@@ -17,7 +18,14 @@ export default function VisitorCounter() {
     })();
 
     const onUpdate = () => setCount(getVisitorCount());
+    const onConsent = (e) => {
+      onUpdate();
+      if (e?.detail?.choice === "accepted") {
+        recordVisit().then((n) => { if (!cancelled) setCount(n); });
+      }
+    };
     window.addEventListener(VISITOR_UPDATE, onUpdate);
+    window.addEventListener(CONSENT_EVENT, onConsent);
 
     if (cloudOn()) {
       refreshVisitorCount().then((n) => { if (!cancelled) setCount(n); });
@@ -26,6 +34,7 @@ export default function VisitorCounter() {
     return () => {
       cancelled = true;
       window.removeEventListener(VISITOR_UPDATE, onUpdate);
+      window.removeEventListener(CONSENT_EVENT, onConsent);
     };
   }, []);
 

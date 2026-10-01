@@ -5,6 +5,7 @@ import {
   nextOccurrence, relWhen, ymd, downloadICS, gcalLink,
 } from "../lib/calendar.js";
 import { useApp } from "../context/AppContext.jsx";
+import { goToRegister } from "../lib/goRegister.js";
 
 const SEEN_KEY = "israa_seen_notifs";
 const getSeen = () => { try { return JSON.parse(localStorage.getItem(SEEN_KEY)) || []; } catch (e) { return []; } };
@@ -26,11 +27,14 @@ export default function NotificationBell() {
   const notifs = useMemo(() => {
     const program = me && me.program ? me.program : null;
     const visible = schedule.filter((e) => !me || !me.gender || !e.gender || e.gender === me.gender);
+    const now = Date.now();
     return mySessions(visible, program)
       .map((e) => {
-        const date = nextOccurrence(e.day, e.time);
+        const ws = e.weekStart || e.week_start || "";
+        const date = nextOccurrence(e.day, e.time, ws);
         return { id: (e.id || e.title) + "@" + ymd(date), title: e.title, type: e.type, date, e };
       })
+      .filter((n) => n.date.getTime() >= now - 60 * 60 * 1000)
       .sort((a, b) => a.date - b.date);
   }, [schedule, me]);
 
@@ -80,7 +84,7 @@ export default function NotificationBell() {
               ) : (
                 <div className="notif__empty">
                   سجّل في أحد البرامج لتصلك تنبيهات حلقاتك ومواعيد الحفظ والاختبارات.<br />
-                  <a href="#register" onClick={() => setOpen(false)}>سجّل الآن</a>
+                  <a href="#register" onClick={(e) => { e.preventDefault(); setOpen(false); goToRegister(); }}>سجّل الآن</a>
                 </div>
               )
             ) : (

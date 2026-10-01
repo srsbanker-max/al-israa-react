@@ -1,13 +1,13 @@
 import { useState } from "react";
 import Store from "../../lib/store.js";
-import { DEFAULT_SUBJECTS } from "../../lib/subjects.js";
+import { persistLocal, apiSetAll } from "../../lib/persist.js";
 
 export default function SubjectCatalogPanel({ toast }) {
   const [items, setItems] = useState(() => Store.getSubjects());
   const [form, setForm] = useState({ icon: "📚", ar: "", en: "" });
 
   function save() {
-    Store.saveSubjects(items);
+    persistLocal(() => Store.saveSubjects(items), () => apiSetAll("subjects", items));
     toast("تم حفظ قائمة المواد والدورات");
   }
 
@@ -27,10 +27,10 @@ export default function SubjectCatalogPanel({ toast }) {
   }
 
   function reset() {
-    if (!confirm("استعادة المواد الافتراضية؟")) return;
-    Store.resetSubjects();
-    setItems(Store.getSubjects());
-    toast("تمت الاستعادة");
+    if (!confirm("حذف كل المواد؟")) return;
+    persistLocal(() => Store.saveSubjects([]), () => apiSetAll("subjects", []));
+    setItems([]);
+    toast("تم مسح المواد");
   }
 
   return (
@@ -59,9 +59,8 @@ export default function SubjectCatalogPanel({ toast }) {
       </div>
       <div className="admin-form__actions" style={{ marginTop: 14 }}>
         <button type="button" className="btn btn--gold btn--sm" onClick={save}>حفظ القائمة</button>
-        <button type="button" className="btn btn--gold-outline btn--sm" onClick={reset}>استعادة الافتراضي</button>
+        <button type="button" className="btn btn--gold-outline btn--sm" onClick={reset}>مسح الكل</button>
       </div>
-      <p className="muted" style={{ fontSize: ".82rem", marginTop: 10 }}>الافتراضي: {DEFAULT_SUBJECTS.map((s) => s.ar).join("، ")}</p>
     </div>
   );
 }

@@ -1,18 +1,19 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#0a1128" />
-  <title>مقرأة الإسراء العالمية | Al-Israa Global Quran Academy</title>
-  <meta name="description" content="مقرأة الإسراء العالمية — أكاديمية عالمية لتعليم القرآن الكريم وعلومه بأرقى المعايير وعلى يد نخبة من المعلمين المجازين." />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#f5f8f1" />
+  <meta name="israa-build" content="2026-09-30T17:40" />
+  <title>ط£ظƒط§ط¯ظٹظ…ظٹط© ظˆ ظ…ظ‚ط±ط£ط© ط§ظ„ط¥ط³ط±ط§ط، ط§ظ„ط¹ط§ظ„ظ…ظٹط© | Al-Israa Global Quran Academy</title>
+  <meta name="description" content="ط£ظƒط§ط¯ظٹظ…ظٹط© ظˆ ظ…ظ‚ط±ط£ط© ط§ظ„ط¥ط³ط±ط§ط، ط§ظ„ط¹ط§ظ„ظ…ظٹط© â€” ط£ظƒط§ط¯ظٹظ…ظٹط© ط¹ط§ظ„ظ…ظٹط© ظ„طھط¹ظ„ظٹظ… ط§ظ„ظ‚ط±ط¢ظ† ط§ظ„ظƒط±ظٹظ… ظˆط¹ظ„ظˆظ…ظ‡ ط¨ط£ط±ظ‚ظ‰ ط§ظ„ظ…ط¹ط§ظٹظٹط± ظˆط¹ظ„ظ‰ ظٹط¯ ظ†ط®ط¨ط© ظ…ظ† ط§ظ„ظ…ط¹ظ„ظ…ظٹظ† ط§ظ„ظ…ط¬ط§ط²ظٹظ†." />
 
   <link rel="icon" type="image/png" href="/assets/logo.png" />
   <link rel="preload" as="image" href="/assets/logo.png" />
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Tajawal:wght@300;400;500;700;900&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Naskh+Arabic:wght@400;500;600;700&family=Tajawal:wght@300;400;500;700;900&display=swap" rel="stylesheet" />
 
   <script>
     // Apply saved theme as early as possible to avoid a flash of the wrong theme.
@@ -26,6 +27,50 @@
     } catch (e) {
       document.documentElement.setAttribute("data-theme", "light");
     }
+  </script>
+  <style>html,body{margin:0;background:#f5f8f1}</style>
+  <script>
+    // The host firewall sometimes answers the first request for the app bundle with an HTML page,
+    // which leaves a blank screen. Reload (at most twice) when the bundle fails or never mounts.
+    (function () {
+      var KEY = "israa_boot_retry";
+      var done = false;
+      function mounted() {
+        var r = document.getElementById("root");
+        return !!(r && r.childElementCount);
+      }
+      function bundleFinished() {
+        try {
+          return performance.getEntriesByType("resource").some(function (e) {
+            return /\/assets\/index-[^/]+\.js/.test(e.name) && e.responseEnd > 0;
+          });
+        } catch (e) { return true; }
+      }
+      function retry() {
+        if (done || mounted()) return;
+        var n = 0;
+        try { n = Number(sessionStorage.getItem(KEY)) || 0; } catch (e) {}
+        if (n >= 2) return;
+        done = true;
+        try { sessionStorage.setItem(KEY, String(n + 1)); } catch (e) {}
+        var u = new URL(location.href);
+        u.searchParams.set("r", String(Date.now()));
+        location.replace(u.toString());
+      }
+      function check() {
+        if (mounted()) {
+          try { sessionStorage.removeItem(KEY); } catch (e) {}
+          return;
+        }
+        if (bundleFinished()) retry();
+        else setTimeout(check, 4000);
+      }
+      window.addEventListener("error", function (e) {
+        var t = e.target;
+        if (t && t.tagName === "SCRIPT") setTimeout(retry, 300);
+      }, true);
+      setTimeout(check, 8000);
+    })();
   </script>
 </head>
 <body>

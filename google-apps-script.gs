@@ -1,6 +1,6 @@
 /**
  * ============================================================
- *  مقرأة الإسراء العالمية — Google Apps Script backend
+ *  أكاديمية و مقرأة الإسراء العالمية — Google Apps Script backend
  *  Stores registrations & schedule in a Google Sheet and
  *  serves them to the website.
  *
@@ -220,7 +220,7 @@ function buildChatSystemPrompt(en, context) {
       '- Refuse unrelated topics politely and suggest WhatsApp or registration.\n' +
       '- Keep answers concise (2-5 sentences). Respond in English.\n\nCONTEXT:\n' + context;
   }
-  return 'أنت المساعد الرسمي لموقع مقرأة الإسراء العالمية.\n' +
+  return 'أنت المساعد الرسمي لموقع أكاديمية و مقرأة الإسراء العالمية.\n' +
     'قواعد صارمة:\n' +
     '- أجب فقط عن هذه المقرأة ومحتوى موقعها.\n' +
     '- استخدم فقط السياق أدناه. لا تختلق معلومات.\n' +
@@ -450,7 +450,7 @@ function notifyStudent(reg) {
   var html =
     '<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;color:#143023;line-height:1.9">' +
     '<h2 style="color:#0a3b23;margin:0 0 8px">السلام عليكم ورحمة الله، ' + (reg.name || '') + '</h2>' +
-    '<p>تم استلام طلب تسجيلك في <b>مقرأة الإسراء العالمية</b> ضمن برنامج: <b>' + program + '</b>.</p>' +
+    '<p>تم استلام طلب تسجيلك في <b>أكاديمية و مقرأة الإسراء العالمية</b> ضمن برنامج: <b>' + program + '</b>.</p>' +
     (reg.supervisor ? '<p>المشرف المسؤول عنك: <b>' + reg.supervisor + '</b>.</p>' : '') +
     (mine.length
       ? '<p>هذه مواعيد برنامجك الأسبوعية:</p>' +
@@ -463,13 +463,13 @@ function notifyStudent(reg) {
         rows + '</table>' +
         '<p>أرفقنا لك ملف تقويم <b>(.ics)</b>، افتحه ليضيف المواعيد إلى تقويمك (Google / Apple / Outlook) كأحداث أسبوعية متكررة.</p>'
       : '<p>سيتم إشعارك بمواعيد حلقاتك فور جدولتها بإذن الله.</p>') +
-    '<p style="margin-top:20px;color:#3c5a4b">بارك الله فيك،<br>فريق مقرأة الإسراء العالمية</p></div>';
+    '<p style="margin-top:20px;color:#3c5a4b">بارك الله فيك،<br>فريق أكاديمية و مقرأة الإسراء العالمية</p></div>';
 
-  var options = { htmlBody: html, name: 'مقرأة الإسراء العالمية' };
+  var options = { htmlBody: html, name: 'أكاديمية و مقرأة الإسراء العالمية' };
   if (mine.length) {
     options.attachments = [Utilities.newBlob(buildICS(mine), 'text/calendar', 'مواعيد-برنامجك.ics')];
   }
-  MailApp.sendEmail(reg.email, 'تأكيد التسجيل في مقرأة الإسراء العالمية', 'تم استلام طلب تسجيلك.', options);
+  MailApp.sendEmail(reg.email, 'تأكيد التسجيل في أكاديمية و مقرأة الإسراء العالمية', 'تم استلام طلب تسجيلك.', options);
 }
 
 /* ---------------- ICS / DATE HELPERS ---------------- */
@@ -486,7 +486,7 @@ function buildICS(events) {
     lines.push('DTEND:' + icsStamp(end));
     lines.push('RRULE:FREQ=WEEKLY;BYDAY=' + dayCode(e.day));
     lines.push('SUMMARY:' + icsEsc(e.title));
-    lines.push('DESCRIPTION:' + icsEsc((e.type === 'lesson' ? 'درس' : 'تسميع') + ' | مقرأة الإسراء العالمية'));
+    lines.push('DESCRIPTION:' + icsEsc((e.type === 'lesson' ? 'درس' : 'تسميع') + ' | أكاديمية و مقرأة الإسراء العالمية'));
     lines.push('END:VEVENT');
   }
   lines.push('END:VCALENDAR');

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import Store from "../lib/store.js";
+import { persistLocal, apiAdd, apiPatch } from "../lib/persist.js";
 import { fmtPct, fmtNum } from "../lib/format.js";
 import {
   buildStudentSubjectRows,
@@ -80,6 +81,7 @@ export default function SubjectGradesSection({
   toast,
   editorName = "",
   isAdmin = false,
+  readOnly = false,
   en = false,
   compact = false,
 }) {
@@ -88,7 +90,7 @@ export default function SubjectGradesSection({
     [subjects, grades, student]
   );
   const overall = useMemo(() => averageSubjectScore(rows), [rows]);
-  const canEdit = canEditStudentGrades({ student, editorName, isAdmin });
+  const canEdit = !readOnly && canEditStudentGrades({ student, editorName, isAdmin });
 
   const [draft, setDraft] = useState({});
 
@@ -124,14 +126,26 @@ export default function SubjectGradesSection({
     if (scoreRaw && score == null) { toast(en ? "Grade must be 0–100" : "الدرجة يجب أن تكون بين 0 و100"); return; }
     if (completionRaw && completion == null) { toast(en ? "Completion must be 0–100" : "نسبة الإنجاز يجب أن تكون بين 0 و100"); return; }
 
-    Store.upsertSubjectGrade({
+    const entry = {
       studentId: student.id,
       subjectId,
       score,
       completion,
       note: String(d.note || "").trim(),
       updatedBy: editorName || (isAdmin ? "إدارة المقرأة" : ""),
-    });
+    };
+    const existing = Store.getSubjectGrades().find(
+      (g) => g.studentId === student.id && g.subjectId === subjectId
+    );
+    Store.upsertSubjectGrade(entry);
+    const saved = Store.getSubjectGrades().find(
+      (g) => g.studentId === student.id && g.subjectId === subjectId
+    );
+    if (existing?.id) {
+      persistLocal(() => {}, () => apiPatch("subjectGrades", existing.id, { ...entry, id: existing.id }));
+    } else if (saved?.id) {
+      persistLocal(() => {}, () => apiAdd("subjectGrades", saved));
+    }
     reload();
     toast(en ? "Saved" : "تم حفظ الدرجات");
   }

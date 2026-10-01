@@ -2,17 +2,18 @@ import Reveal from "./Reveal.jsx";
 import { useApp } from "../context/AppContext.jsx";
 import { useHomeContent } from "../hooks/useHomeContent.js";
 import { homeText } from "../lib/homeContent.js";
+import { getSocialItems, httpHref } from "../lib/socialLinks.js";
 
 export default function Contact({ settings }) {
   const { lang } = useApp();
   const en = lang === "en";
   const home = useHomeContent();
-  const socials = [
-    { id: "whatsapp", label: "واتساب", text: "WA", href: settings.whatsapp },
-    { id: "youtube", label: "يوتيوب", text: "YT", href: settings.youtube },
-    { id: "instagram", label: "انستغرام", text: "IG", href: settings.instagram },
-    { id: "twitter", label: "تويتر", text: "X", href: settings.twitter },
-  ];
+  const socials = getSocialItems(settings, { en });
+  const extra = [
+    { key: "youtube", label: en ? "YouTube" : "يوتيوب", href: httpHref(settings.youtube), path: "" },
+    { key: "twitter", label: en ? "X" : "تويتر", href: httpHref(settings.twitter), path: "" },
+  ].filter((s) => s.href);
+
   return (
     <section id="contact" className="section contact">
       <div className="container contact__grid">
@@ -27,12 +28,25 @@ export default function Contact({ settings }) {
           </ul>
           <div className="contact__socials">
             {socials.map((s) => (
-              <a key={s.id} href={s.href || "#"} aria-label={s.label} target={s.href ? "_blank" : undefined} rel="noopener noreferrer">{s.text}</a>
+              <a
+                key={s.key}
+                href={s.href}
+                className={"contact__social contact__social--" + s.key}
+                aria-label={s.label}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={s.label}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d={s.path} /></svg>
+              </a>
+            ))}
+            {extra.map((s) => (
+              <a key={s.key} href={s.href} aria-label={s.label} target="_blank" rel="noopener noreferrer">{s.key === "youtube" ? "YT" : "X"}</a>
             ))}
           </div>
         </Reveal>
         <Reveal className="contact__card">
-          <img src="/assets/logo.png" alt="مقرأة الإسراء العالمية" className="contact__logo" />
+          <img src="/assets/logo.png" alt="أكاديمية و مقرأة الإسراء العالمية" className="contact__logo" />
           <p className="contact__verse">{homeText("contact", "verse", en, home)}</p>
           <span className="contact__verse-src">{homeText("contact", "verseSrc", en, home)}</span>
         </Reveal>

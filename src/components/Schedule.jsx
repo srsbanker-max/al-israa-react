@@ -1,8 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
 import Reveal from "./Reveal.jsx";
+import WeekNav from "./WeekNav.jsx";
 import Store from "../lib/store.js";
 import { loadSchedule } from "../lib/data.js";
-import { fmtTime, TYPE_CLASS, typeLabel, studentSessions, downloadICS } from "../lib/calendar.js";
+import {
+  fmtTime,
+  TYPE_CLASS,
+  typeLabel,
+  studentSessions,
+  downloadICS,
+  defaultWeekStart,
+  filterScheduleByWeek,
+  dateOfDayInWeek,
+  formatYmdShort,
+  todayArabicDay,
+} from "../lib/calendar.js";
 import { fmtNum } from "../lib/format.js";
 import { useApp } from "../context/AppContext.jsx";
 import { useHomeContent } from "../hooks/useHomeContent.js";
@@ -14,6 +26,7 @@ export default function Schedule() {
   const home = useHomeContent();
   const [data, setData] = useState([]);
   const [loaded, setLoaded] = useState(false);
+  const [weekStart, setWeekStart] = useState(() => defaultWeekStart());
   const [active, setActive] = useState(null);
 
   useEffect(() => {
@@ -22,41 +35,53 @@ export default function Schedule() {
     refresh();
     const onFocus = () => refresh();
     const onStorage = (e) => { if (e.key === Store.KEYS.schedule) refresh(); };
+    const onSched = () => refresh();
     window.addEventListener("focus", onFocus);
     window.addEventListener("storage", onStorage);
+    window.addEventListener("israa-schedule-update", onSched);
     const t = setInterval(refresh, 30000);
     return () => {
       alive = false;
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("storage", onStorage);
+      window.removeEventListener("israa-schedule-update", onSched);
       clearInterval(t);
     };
   }, []);
 
-  // إخفاء حلقات الجنس المخالف عن المستخدم المسجَّل (للزائر تظهر الكل).
   const visible = useMemo(
     () => data.filter((e) => !me || !me.gender || !e.gender || e.gender === me.gender),
     [data, me]
   );
 
+  const weekRows = useMemo(
+    () => filterScheduleByWeek(visible, weekStart),
+    [visible, weekStart]
+  );
+
   const days = useMemo(
-    () => Store.DAYS.filter((d) => visible.some((e) => e.day === d)),
-    [visible]
+    () => Store.DAYS.filter((d) => weekRows.some((e) => e.day === d)),
+    [weekRows]
   );
 
   useEffect(() => {
-    if (days.length && !days.includes(active)) setActive(days[0]);
-  }, [days, active]);
+    const today = todayArabicDay();
+    if (days.includes(today)) setActive(today);
+    else if (days.length && !days.includes(active)) setActive(days[0]);
+    else if (!days.length) setActive(null);
+  }, [days, weekStart]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const rows = useMemo(
-    () => visible.filter((e) => e.day === active).sort((a, b) => a.time.localeCompare(b.time)),
-    [visible, active]
+    () => weekRows.filter((e) => e.day === active).sort((a, b) => String(a.time).localeCompare(String(b.time))),
+    [weekRows, active]
   );
 
   const mine = useMemo(
-    () => (me ? studentSessions(visible, { program: me.program, supervisor: me.supervisor, gender: me.gender }) : []),
-    [visible, me]
+    () => (me ? studentSessions(weekRows, { program: me.program, supervisor: me.supervisor, gender: me.gender }) : []),
+    [weekRows, me]
   );
+
+  const activeDate = active ? dateOfDayInWeek(weekStart, active) : "";
 
   return (
     <section id="schedule" className="section schedule">
@@ -67,34 +92,50 @@ export default function Schedule() {
           <p className="section__lead">{homeText("schedule", "lead", en, home)}</p>
         </Reveal>
 
+        <Reveal>
+          <WeekNav value={weekStart} onChange={setWeekStart} en={en} />
+        </Reveal>
+
         {me && mine.length > 0 && (
           <Reveal className="sched-mine">
             <span>
-              {en ? <>You have {fmtNum(mine.length, true)} weekly session{mine.length === 1 ? "" : "s"} with your teacher{me.program ? <> in <strong>{me.program}</strong></> : null}.</> : <>لديك {fmtNum(mine.length)} موعد أسبوعي{me.supervisor ? <> مع معلّمك <strong>{me.supervisor}</strong></> : null}{me.program ? <> في <strong>{me.program}</strong></> : null}.</>}
+              {en
+                ? <>You have {fmtNum(mine.length, true)} session{mine.length === 1 ? "" : "s"} this week{me.program ? <> in <strong>{me.program}</strong></> : null}.</>
+                : <>لديك {fmtNum(mine.length)} موعد هذا الأسبوع{me.supervisor ? <> مع معلّمك <strong>{me.supervisor}</strong></> : null}{me.program ? <> في <strong>{me.program}</strong></> : null}.</>}
             </span>
             <button
               type="button"
               className="btn btn--gold btn--sm"
-              onClick={() => downloadICS(mine, "مواعيد-" + me.program + ".ics")}
+              onClick={() => downloadICS(mine, "مواعيد-" + (me.program || "israa") + ".ics")}
             >
-              {en ? "📅 Add my program to my calendar" : "📅 أضف مواعيد برنامجي إلى تقويمي"}
+              {en ? "📅 Add to my calendar" : "📅 أضف مواعيدي إلى تقويمي"}
             </button>
           </Reveal>
         )}
 
         <Reveal className="schedule__tabs">
-          {days.map((d) => (
-            <button
-              key={d}
-              className={"sched-tab" + (d === active ? " active" : "")}
-              onClick={() => setActive(d)}
-            >
-              {d}
-            </button>
-          ))}
+          {days.map((d) => {
+            const ymd = dateOfDayInWeek(weekStart, d);
+            return (
+              <button
+                key={d}
+                type="button"
+                className={"sched-tab" + (d === active ? " active" : "")}
+                onClick={() => setActive(d)}
+              >
+                <span className="sched-tab__day">{d}</span>
+                <span className="sched-tab__date">{formatYmdShort(ymd, en)}</span>
+              </button>
+            );
+          })}
         </Reveal>
 
         <Reveal className="schedule__table-wrap">
+          {active && activeDate && (
+            <p className="schedule__day-date">
+              {en ? `${active} · ${activeDate}` : `${active} · ${formatYmdShort(activeDate)} ${activeDate.slice(0, 4)}`}
+            </p>
+          )}
           <table className="schedule__table">
             <thead>
               <tr>
@@ -106,7 +147,13 @@ export default function Schedule() {
             </thead>
             <tbody>
               {!days.length ? (
-                <tr><td colSpan="4" className="schedule__empty">{loaded ? (en ? "Sessions will be added soon, God willing." : "سيتم إضافة المواعيد قريبًا بإذن الله.") : (en ? "Loading…" : "جارٍ التحميل…")}</td></tr>
+                <tr>
+                  <td colSpan="4" className="schedule__empty">
+                    {loaded
+                      ? (en ? "No sessions in this week." : "لا توجد مواعيد في هذا الأسبوع.")
+                      : (en ? "Loading…" : "جارٍ التحميل…")}
+                  </td>
+                </tr>
               ) : rows.length ? (
                 rows.map((e) => (
                   <tr key={e.id}>

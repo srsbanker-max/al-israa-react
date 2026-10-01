@@ -2,12 +2,14 @@
   "name": "al-israa-react",
   "private": true,
   "version": "1.0.0",
-  "description": "مقرأة الإسراء العالمية — Al-Israa Global Quran Academy (React)",
+  "description": "أكاديمية و مقرأة الإسراء العالمية — Al-Israa Global Quran Academy (React)",
   "type": "module",
   "scripts": {
     "dev": "vite --host",
     "build": "vite build",
-    "preview": "vite preview --host"
+    "preview": "vite preview --host",
+    "clean": "rimraf node_modules dist",
+    "reinstall": "npm run clean && npm install"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.110.0",
@@ -17,6 +19,14 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.2",
-    "vite": "^5.4.10"
+    "d3-geo": "^3.1.1",
+    "rimraf": "^6.0.1",
+    "topojson-client": "^3.1.0",
+    "vite": "^5.4.10",
+    "world-atlas": "^2.0.2"
+  },
+  "engines": {
+    "node": ">=18.0.0",
+    "npm": ">=9.0.0"
   }
 }

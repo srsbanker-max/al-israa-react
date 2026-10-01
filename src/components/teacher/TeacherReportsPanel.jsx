@@ -10,6 +10,7 @@ import {
   buildProgressReport,
   buildTasksExamsReport,
   printReport,
+  downloadExcel,
 } from "../../lib/reports.js";
 
 export default function TeacherReportsPanel({
@@ -17,7 +18,7 @@ export default function TeacherReportsPanel({
   teacherName, toast,
 }) {
   const [selStudent, setSelStudent] = useState(students[0]?.id || "");
-  const academyName = Store.getSettings().academyName || "مقرأة الإسراء العالمية";
+  const academyName = Store.getSettings().academyName || "أكاديمية و مقرأة الإسراء العالمية";
   const student = students.find((s) => s.id === selStudent) || null;
 
   const reports = [
@@ -73,9 +74,14 @@ export default function TeacherReportsPanel({
     },
   ];
 
+  function studentFileData() {
+    if (!student) return null;
+    return buildStudentFileReport(student, progress, tasks, exams, subjects, subjectGrades);
+  }
+
   function printStudentFile() {
-    if (!student) { toast("اختر طالبًا"); return; }
-    const data = buildStudentFileReport(student, progress, tasks, exams, subjects, subjectGrades);
+    const data = studentFileData();
+    if (!data) { toast("اختر طالبًا"); return; }
     const ok = printReport({
       title: "الملف الشامل — " + student.name,
       subtitle: data.subtitle,
@@ -86,6 +92,19 @@ export default function TeacherReportsPanel({
       footer: "تقرير صادر من لوحة المعلّم — " + teacherName,
     });
     if (!ok) toast("يرجى السماح بالنوافذ المنبثقة");
+  }
+
+  function excelStudentFile() {
+    const data = studentFileData();
+    if (!data) { toast("اختر طالبًا"); return; }
+    const date = new Date().toISOString().slice(0, 10);
+    downloadExcel(
+      (data.filename || "ملف-طالب") + "-" + date,
+      data.headers,
+      data.rows,
+      student.name || "طالب"
+    );
+    toast("تم تنزيل ملف Excel");
   }
 
   const extra = students.length ? (
@@ -99,7 +118,8 @@ export default function TeacherReportsPanel({
             {students.map((s) => <option key={s.id} value={s.id}>{s.name} — {s.program}</option>)}
           </select>
         </div>
-        <button type="button" className="btn btn--gold btn--sm" onClick={printStudentFile}>🖨 طباعة ملف الطالب</button>
+        <button type="button" className="btn btn--gold btn--sm" onClick={excelStudentFile}>Excel</button>
+        <button type="button" className="btn btn--gold-outline btn--sm" onClick={printStudentFile}>طباعة / PDF</button>
       </div>
     </div>
   ) : (
@@ -109,7 +129,7 @@ export default function TeacherReportsPanel({
   return (
     <ReportsHub
       title="تقارير المعلّم"
-      lead="تقارير مخصّصة لدورك: متابعة طلابك، الواجبات، الدرجات، والجدول — للطباعة أو CSV."
+      lead="تقارير مخصّصة لدورك: متابعة طلابك، الواجبات، الدرجات، والجدول — Excel وPDF والطباعة."
       reports={reports}
       academyName={academyName}
       toast={toast}

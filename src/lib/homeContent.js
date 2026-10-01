@@ -1,5 +1,7 @@
 /* تصنيفات ومحتوى الصفحة الرئيسية الافتراضي */
 import { EXTRA_HOME_CONTENT } from "./homePageSections.js";
+import { mergeProgramOptions } from "./programs.js";
+import { fixArabicObjectStrings } from "./arabicSpelling.js";
 
 export const HOME_SECTIONS = [
   { id: "hero", ar: "الشاشة العلوية", hint: "العنوان والإحصائيات في أعلى الصفحة" },
@@ -20,12 +22,21 @@ export const HOME_SECTIONS = [
   { id: "media", ar: "عناوين الإعلام", hint: "عناوين المركز الإعلامي" },
   { id: "blog", ar: "عناوين المدوّنة", hint: "عناوين المدوّنة" },
   { id: "library", ar: "عناوين المكتبة", hint: "عناوين المكتبة" },
+  { id: "mushaf", ar: "القرآن المحفظ", hint: "عناوين قسم المصحف المحفظ" },
+  { id: "qiraat", ar: "مصحف القراءات العشر", hint: "عناوين مصحف القراءات العشر" },
+  { id: "uthmani", ar: "المصحف العثماني بالقراءات", hint: "عناوين المصحف العثماني" },
+  { id: "tarajim", ar: "أصول وتراجم القراء", hint: "عناوين قسم التراجم" },
+  { id: "muhaffiz", ar: "المحفّظ الآلي", hint: "عناوين قسم اختبار الحفظ" },
+  { id: "huffaz", ar: "حفظة القرآن", hint: "قواعد حفظ القرآن الكريم ونصائحه" },
+  { id: "reflections", ar: "تأملات قرآنية", hint: "عناوين قسم التأملات" },
+  { id: "memorizers", ar: "نماذج من حفاظ المقرأة", hint: "عناوين قسم نماذج من حفاظ المقرأة" },
+  { id: "isnad", ar: "قراءات في السند المتصل", hint: "عناوين قسم قراءات في السند المتصل" },
   { id: "regulations", ar: "النظام الداخلي", hint: "قواعد وضوابط الحلقات" },
   { id: "policies", ar: "اللوائح والسياسات", hint: "شروط القبول والتسجيل" },
   { id: "privacy", ar: "سياسة الخصوصية", hint: "نص سياسة الخصوصية" },
   { id: "faq", ar: "الأسئلة الشائعة", hint: "أسئلة وأجوبة الزوار" },
   { id: "register", ar: "التسجيل", hint: "نصوص التسجيل وقائمة البرامج" },
-  { id: "testimonials", ar: "آراء الطلاب", hint: "شهادات الطلاب" },
+  { id: "testimonials", ar: "آراء الزوار", hint: "تقييمات الزوار الظاهرة في الصفحة الرئيسية" },
   { id: "links", ar: "روابط إسلامية", hint: "روابط إسلامية مهمة" },
   { id: "contact", ar: "التواصل", hint: "عناوين التواصل والآية" },
   { id: "footer", ar: "التذييل", hint: "وصف أسفل الصفحة" },
@@ -36,7 +47,7 @@ export const DEFAULT_HOME_CONTENT = {
   hero: {
     eyebrowAr: "بسم الله الرحمن الرحيم",
     eyebrowEn: "In the Name of Allah, the Most Gracious, the Most Merciful",
-    titleAr: "مقرأة الإسراء العالمية",
+    titleAr: "أكاديمية و مقرأة الإسراء العالمية",
     titleEn: "Al-Israa Global Quran Academy",
     subtitleAr: "منارةٌ عالميةٌ لتعليم القرآن الكريم وتجويده وحفظه، بإتقانٍ وإحسانٍ على يد نخبةٍ من المعلّمين المجازين.",
     subtitleEn: "A global beacon for teaching the Holy Quran, its recitation and memorization — with excellence, at the hands of a select group of certified teachers.",
@@ -44,19 +55,14 @@ export const DEFAULT_HOME_CONTENT = {
     ctaPrimaryEn: "Start your Quran journey",
     ctaSecondaryAr: "استكشف البرامج",
     ctaSecondaryEn: "Explore programs",
-    stats: [
-      { id: "st1", n: 5200, ar: "طلاب وطالبات", en: "Students" },
-      { id: "st2", n: 120, ar: "معلّمون ومعلّمات مُجازون", en: "Certified teachers" },
-      { id: "st3", n: 40, ar: "دولةً حول العالم", en: "Countries" },
-      { id: "st4", n: 900, ar: "إجازات قرآنية", en: "Ijazahs granted" },
-    ],
+    stats: [],
   },
   about: {
     eyebrowAr: "عن المقرأة",
     eyebrowEn: "About us",
     titleAr: "رسالةٌ تتجاوز الحدود",
     titleEn: "A message beyond borders",
-    leadAr: "تأسست «مقرأة الإسراء العالمية» لتكون جسرًا يصل قلوب المسلمين في كل مكان بكتاب الله، فنجمع بين أصالة التلقّي وإتقان الأداء وأحدث وسائل التعليم.",
+    leadAr: "تأسست «أكاديمية و مقرأة الإسراء العالمية» لتكون جسرًا يصل قلوب المسلمين في كل مكان بكتاب الله، فنجمع بين أصالة التلقّي وإتقان الأداء وأحدث وسائل التعليم.",
     leadEn: "Al-Israa Global Quran Academy was founded to connect the hearts of Muslims everywhere with the Book of Allah, blending authentic transmission, mastery of recitation, and the latest teaching methods.",
     badgeNum: 15,
     badgeAr: "عامًا من العطاء القرآني",
@@ -72,14 +78,14 @@ export const DEFAULT_HOME_CONTENT = {
   word: {
     titleAr: "كلمة إدارة المقرأة",
     titleEn: "A word from the academy",
-    textAr: "نرحّب بكم في مقرأة الإسراء العالمية، ونسأل الله أن يجعلها منارةً لخدمة كتابه الكريم وأهله، وأن يبارك في معلّميها وطلابها.",
+    textAr: "نرحّب بكم في أكاديمية و مقرأة الإسراء العالمية، ونسأل الله أن يجعلها منارةً لخدمة كتابه الكريم وأهله، وأن يبارك في معلّميها وطلابها.",
     textEn: "We welcome you to Al-Israa Global Quran Academy. We ask Allah to make it a beacon for serving His Book and its people, and to bless its teachers and students.",
   },
   vision: {
     titleAr: "الرؤية والرسالة والأهداف",
     titleEn: "Vision, Mission & Goals",
     cards: [
-      { id: "vision", titleAr: "الرؤية", titleEn: "Vision", bodyAr: "أن تكون مقرأة الإسراء العالمية منصةً رائدةً في تعليم القرآن الكريم عن بُعد، تُسهم في نشر كتاب الله وإتقانه والعمل به.", bodyEn: "For Al-Israa Global Quran Academy to be a leading platform in teaching the Quran remotely, contributing to spreading the Book of Allah, mastering it, and acting upon it." },
+      { id: "vision", titleAr: "الرؤية", titleEn: "Vision", bodyAr: "أن تكون أكاديمية و مقرأة الإسراء العالمية منصةً رائدةً في تعليم القرآن الكريم عن بُعد، تُسهم في نشر كتاب الله وإتقانه والعمل به.", bodyEn: "For Al-Israa Global Quran Academy to be a leading platform in teaching the Quran remotely, contributing to spreading the Book of Allah, mastering it, and acting upon it." },
       { id: "mission", titleAr: "الرسالة", titleEn: "Mission", bodyAr: "تقديم تعليمٍ قرآنيٍّ إلكترونيٍّ متميّزٍ وآمن، يراعي الضوابط الشرعية والتربوية، ويُيسّر تعلّم القرآن الكريم لجميع الفئات.", bodyEn: "Providing distinguished, safe online Quran education that observes Shariah and educational standards, easing Quran learning for everyone." },
       { id: "goals", titleAr: "الأهداف", titleEn: "Goals", bodyAr: "تمكين أفراد المجتمع من تعلّم القرآن الكريم تلاوةً وحفظًا وإتقانًا، وتيسير التعليم القرآني عن بُعد، وإعداد جيلٍ متّصلٍ بكتاب الله.", bodyEn: "Empowering people to learn the Quran in recitation, memorization, and mastery, easing remote learning, and raising a generation connected to the Book of Allah." },
     ],
@@ -88,16 +94,15 @@ export const DEFAULT_HOME_CONTENT = {
     titleAr: "ماذا نقدّم",
     titleEn: "What we offer",
     items: [
-      { id: "p1", ar: "تحفيظ القرآن الكريم", en: "Quran memorization", arT: "مساراتٌ منهجيةٌ لحفظ كتاب الله كاملًا أو أجزاءٍ منه.", enT: "Structured paths to memorize the whole Quran or parts of it." },
-      { id: "p2", ar: "تصحيح التلاوة", en: "Recitation correction", arT: "ضبط الأداء القرآني وتصحيح المخارج والصفات.", enT: "Refining recitation and correcting articulation and attributes." },
-      { id: "p3", ar: "مراجعة المحفوظ", en: "Revision of memorized", arT: "برامج مراجعةٍ مكثّفةٍ للمتقنين لتثبيت الحفظ.", enT: "Intensive revision programs to firmly retain what's memorized." },
-      { id: "p4", ar: "أحكام التجويد", en: "Tajweed rules", arT: "دروسٌ نظريةٌ وتطبيقيةٌ في علم التجويد.", enT: "Theoretical and practical lessons in the science of tajweed." },
-      { id: "p5", ar: "برامج المبتدئين", en: "Beginners' programs", arT: "تأسيسٌ صحيحٌ في القراءة من الصفر (القاعدة النورانية).", enT: "A solid reading foundation from scratch (Al-Qaida Al-Nooraniyah)." },
-      { id: "p6", ar: "المسارات التعليمية", en: "Learning tracks", arT: "مساراتٌ تناسب مختلف الأعمار والمستويات.", enT: "Tracks suited to all ages and levels." },
+      { id: "p1", ar: "برنامج حفظ ومراجعة القرآن الكريم لجميع الأعمار", en: "Quran memorization and revision for all ages", arT: "حفظ كتاب الله ومراجعته بخطط تناسب جميع الأعمار والمستويات.", enT: "Memorize and revise the Quran with plans suited to all ages and levels." },
+      { id: "p2", ar: "برنامج تحسين تلاوة وأحكام التجويد", en: "Recitation improvement and tajweed", arT: "تحسين التلاوة وضبط المخارج مع دراسة أحكام التجويد نظريًا وعمليًا.", enT: "Improve recitation and articulation with theoretical and practical tajweed." },
+      { id: "p3", ar: "إجازات بالسند المتصل", en: "Ijazah with connected chain", arT: "إجازاتٌ متّصلةُ السند إلى النبي ﷺ للمتقنين بعد استيفاء المتطلّبات.", enT: "Ijazahs with a connected chain to the Prophet ﷺ for proficient students." },
+      { id: "p4", ar: "محاضرات في القرآن وعلومه", en: "Lectures in the Quran and its sciences", arT: "محاضراتٌ علميةٌ في القرآن الكريم وعلومه لطلاب العلم.", enT: "Scholarly lectures on the Quran and its sciences." },
+      { id: "p5", ar: "دورات في التفسير", en: "Tafsir courses", arT: "دوراتٌ منهجيةٌ في تفسير القرآن الكريم.", enT: "Structured courses in Quranic exegesis (tafsir)." },
     ],
   },
   features: {
-    titleAr: "مزايا مقرأة الإسراء العالمية",
+    titleAr: "مزايا أكاديمية و مقرأة الإسراء العالمية",
     titleEn: "Our academy's advantages",
     items: [
       { id: "f1", ar: "تعليمٌ عن بُعد عبر منصةٍ إلكترونيةٍ تفاعليةٍ آمنة.", en: "Remote learning via a safe, interactive online platform." },
@@ -117,12 +122,7 @@ export const DEFAULT_HOME_CONTENT = {
     titleEn: "A select group of certified teachers",
     leadAr: "صفوةٌ من أهل القرآن، جمعوا بين الإجازة العالية والخبرة التربوية والرفق بالطلاب.",
     leadEn: "An elite of Quran people who combine high ijazah, educational experience and kindness to students.",
-    items: [
-      { id: "t1", avatar: "أ", name: "الشيخ أحمد الإسراء", nameEn: "Sheikh Ahmad Al-Israa", role: "مُجاز بالقراءات العشر", roleEn: "Certified in the ten readings", bio: "خبرة تزيد عن عشرين عامًا في الإقراء والإجازة بالسند المتّصل.", bioEn: "Over twenty years of experience in teaching and granting ijazah with a connected chain." },
-      { id: "t2", avatar: "م", name: "الشيخ محمود القدسي", nameEn: "Sheikh Mahmoud Al-Qudsi", role: "مُجاز برواية حفص", roleEn: "Certified in Hafs narration", bio: "متخصّص في تصحيح التلاوة وتأسيس المبتدئين بأسلوبٍ ميسّر.", bioEn: "Specialized in correcting recitation and grounding beginners with an easy approach." },
-      { id: "t3", avatar: "س", name: "الأستاذة سارة النور", nameEn: "Ustadha Sara Al-Noor", role: "مُجازة في الحفظ والتجويد", roleEn: "Certified in memorization and tajweed", bio: "معلّمةٌ على حلقات الأخوات والأطفال بخبرةٍ تربويةٍ متميّزة.", bioEn: "Teaches the sisters' and children's circles with distinguished educational experience." },
-      { id: "t4", avatar: "ع", name: "الشيخ عبدالرحمن طه", nameEn: "Sheikh Abdulrahman Taha", role: "مُجاز بالقراءات", roleEn: "Certified in the readings", bio: "معلّمٌ للقراءات المتواترة لطلاب المستوى المتقدّم والمنتهي.", bioEn: "Teaches the mutawatir readings for advanced and finishing students." },
-    ],
+    items: [],
   },
   projects: {
     eyebrowAr: "مشاريعنا",
@@ -145,7 +145,7 @@ export const DEFAULT_HOME_CONTENT = {
     eyebrowEn: "The team",
     titleAr: "إدارة المقرأة",
     titleEn: "Academy management",
-    subtitleAr: "فريق الإدارة القائم على سير العمل وجودة التعليم في مقرأة الإسراء العالمية.",
+    subtitleAr: "فريق الإدارة القائم على سير العمل وجودة التعليم في أكاديمية و مقرأة الإسراء العالمية.",
     subtitleEn: "The management team overseeing the workflow and teaching quality at Al-Israa Global Quran Academy.",
   },
   faq: {
@@ -197,7 +197,10 @@ export function homeText(section, key, en, home) {
 
 export function mergeHomeContent(saved) {
   const out = JSON.parse(JSON.stringify(DEFAULT_HOME_CONTENT));
-  if (!saved || typeof saved !== "object") return out;
+  if (!saved || typeof saved !== "object") {
+    if (out.register) out.register.programOptions = mergeProgramOptions(out.register.programOptions);
+    return fixArabicObjectStrings(out);
+  }
   for (const sectionId of Object.keys(out)) {
     const patch = saved[sectionId];
     if (!patch || typeof patch !== "object") continue;
@@ -206,7 +209,18 @@ export function mergeHomeContent(saved) {
       if (Array.isArray(patch[lk])) out[sectionId][lk] = patch[lk];
     }
   }
-  return out;
+  if (out.register) {
+    out.register.programOptions = mergeProgramOptions(out.register.programOptions);
+  }
+  if (out.programs) {
+    const savedItems = Array.isArray(out.programs.items) ? out.programs.items : [];
+    const defaults = DEFAULT_HOME_CONTENT.programs.items;
+    out.programs.items = defaults.map((d) => {
+      const hit = savedItems.find((s) => s && String(s.ar || "").trim() === d.ar);
+      return hit ? { ...d, ...hit, id: d.id, ar: d.ar } : d;
+    });
+  }
+  return fixArabicObjectStrings(out);
 }
 
 /** دمج إعدادات قديمة عند أول استخدام */

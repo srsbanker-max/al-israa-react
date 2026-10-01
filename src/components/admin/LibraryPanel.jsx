@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import Store from "../../lib/store.js";
+import { persistLocal, apiAdd, apiPatch, apiRemove, apiWipe } from "../../lib/persist.js";
 import { putPdfBlob, getPdfObjectUrl, deletePdfBlob } from "../../lib/pdfStorage.js";
 import { extractGoogleDriveId, googleDrivePreviewUrl, googleDriveViewUrl } from "../../lib/media.js";
 import { MAX_LIBRARY_PDF_MB, isLibraryDriveUrl } from "../../lib/library.js";
+import { uploadFile, MAX_UPLOAD_MB, isPublicFileUrl } from "../../lib/upload.js";
 import { DriveShareHelp } from "../DriveAudioPlayer.jsx";
 
 const EMPTY = {
@@ -17,8 +19,6 @@ const EMPTY = {
   cta: "افتح",
   ctaEn: "Open",
 };
-
-const MAX_PDF_BYTES = MAX_LIBRARY_PDF_MB * 1024 * 1024;
 
 export default function LibraryPanel({ items, reload, toast }) {
   const [form, setForm] = useState(() => ({ ...EMPTY }));
@@ -69,22 +69,26 @@ export default function LibraryPanel({ items, reload, toast }) {
     if (!file) return;
     const okType = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
     if (!okType) { toast("يرجى اختيار ملف PDF"); return; }
-    if (file.size > MAX_PDF_BYTES) {
-      toast("الملف أكبر من " + MAX_LIBRARY_PDF_MB + "MB — ارفعه على Google Drive أو استضافة والصق الرابط");
+    if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
+      toast("الملف أكبر من " + MAX_UPLOAD_MB + "MB — ارفعه على Google Drive أو استضافة والصق الرابط");
       return;
     }
     try {
-      const id = "pdf_" + Date.now();
-      await putPdfBlob(id, file);
+      const up = await uploadFile(file, "library");
       const saved = editId ? items.find((m) => m.id === editId) : null;
       const oldRef = form.pdfRef;
-      if (oldRef && oldRef !== id && oldRef !== saved?.pdfRef) {
-        await deletePdfBlob(oldRef);
+      if (oldRef && oldRef !== saved?.pdfRef) await deletePdfBlob(oldRef);
+      setForm((f) => ({ ...f, url: up.url, pdfRef: "", pdfName: file.name }));
+      toast("تم رفع PDF إلى الخادم — اضغط «إضافة للمكتبة» ليظهر للزوار");
+    } catch (err) {
+      try {
+        const id = "pdf_" + Date.now();
+        await putPdfBlob(id, file);
+        setForm((f) => ({ ...f, url: "", pdfRef: id, pdfName: file.name }));
+        toast((err && err.message) || "حُفظ الملف على هذا الجهاز فقط.");
+      } catch {
+        toast("تعذّر حفظ الملف — جرّب رابط PDF أو Google Drive");
       }
-      setForm((f) => ({ ...f, url: "", pdfRef: id, pdfName: file.name }));
-      toast("تم تحميل PDF — اضغط «إضافة للمكتبة» للحفظ");
-    } catch {
-      toast("تعذّر حفظ الملف — جرّب رابط PDF أو Google Drive");
     }
   }
 
@@ -116,16 +120,18 @@ export default function LibraryPanel({ items, reload, toast }) {
       toast("أضف رابطًا (PDF أو Google Drive) أو ارفع ملف PDF");
       return;
     }
+    if (isPublicFileUrl(entry.url)) entry.pdfRef = "";
     if (editId) {
       const prev = items.find((m) => m.id === editId);
       if (prev?.pdfRef && prev.pdfRef !== entry.pdfRef) {
         deletePdfBlob(prev.pdfRef);
       }
-      Store.updateLibrary(editId, entry);
-      toast("تم تحديث العنصر");
+      persistLocal(() => Store.updateLibrary(editId, entry), () => apiPatch("library", editId, { ...entry, id: editId }));
+      toast("تم تحديث العنصر على الموقع");
     } else {
-      Store.addLibrary(entry);
-      toast("تمت الإضافة إلى المكتبة");
+      const withId = { ...entry, id: "lib" + Date.now() };
+      persistLocal(() => Store.addLibrary(withId), () => apiAdd("library", withId));
+      toast("تمت الإضافة إلى المكتبة على الموقع");
     }
     resetForm();
     reload();
@@ -159,16 +165,16 @@ export default function LibraryPanel({ items, reload, toast }) {
     if (!confirm("حذف هذا العنصر من المكتبة؟")) return;
     const item = items.find((m) => m.id === id);
     if (item?.pdfRef) await deletePdfBlob(item.pdfRef);
-    Store.removeLibrary(id);
+    persistLocal(() => Store.removeLibrary(id), () => apiRemove("library", id));
     reload();
     toast("تم الحذف");
   }
 
   function resetAll() {
-    if (!confirm("استعادة عناصر المكتبة الافتراضية؟")) return;
-    Store.resetLibrary();
+    if (!confirm("حذف كل عناصر المكتبة؟")) return;
+    persistLocal(() => Store.saveLibrary([]), () => apiWipe("library"));
     reload();
-    toast("تمت الاستعادة");
+    toast("تم مسح المكتبة");
   }
 
   function linkLabel(it) {
@@ -263,7 +269,7 @@ export default function LibraryPanel({ items, reload, toast }) {
             <h2>عناصر المكتبة المنشورة</h2>
             <p className="muted">{items.length} عنصرًا</p>
           </div>
-          <button type="button" className="btn btn--gold-outline btn--sm" onClick={resetAll}>استعادة الافتراضي</button>
+          <button type="button" className="btn btn--gold-outline btn--sm" onClick={resetAll}>مسح الكل</button>
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">

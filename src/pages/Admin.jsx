@@ -1,29 +1,111 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import Store from "../lib/store.js";
 import Cloud, { cloudOn } from "../lib/cloud.js";
-import { loadSchedule, loadManagement, loadSupervisors, loadProgress, loadTasks, loadExams, loadLiveSessions, loadHonors, loadBlog, loadMedia, loadLibrary, loadSubjects, loadSubjectGrades, loadFees, loadRegistrations } from "../lib/data.js";
-import { supaOn } from "../lib/supabase.js";
+import { persistLocal, persistSettings, apiAdd, apiPatch, apiRemove, apiWipe, apiSetAll, apiSave } from "../lib/persist.js";
+import { loadSchedule, loadManagement, loadSupervisors, loadProgress, loadTasks, loadExams, loadLiveSessions, loadHonors, loadBlog, loadMedia, loadLibrary, loadQuranReflections, loadMemorizerSamples, loadIsnadReadings, loadSubjects, loadSubjectGrades, loadMuhaffizScores, loadFees, loadRegistrations, loadMessages, loadCertificates, loadDeputies } from "../lib/data.js";
+import { verifyAdminPassword, verifyAccountPassword } from "../lib/serverAuth.js";
+import { supaOn, supabase } from "../lib/supabase.js";
 import { signInAdmin, signOut as authSignOut } from "../lib/auth.js";
-import { seedDemo, clearDemo, DEMO_LOGINS } from "../lib/seed.js";
 import { exportData, importData } from "../lib/backup.js";
 import { getVisitorCount, refreshVisitorCount, resetLocalVisitorCount, setVisitorCountBase } from "../lib/visitors.js";
 import { syncChatContext } from "../lib/chatbot.js";
+import UsersAccountsPanel from "../components/admin/UsersAccountsPanel.jsx";
+import LiveSessionsPanel from "../components/admin/LiveSessionsPanel.jsx";
 import StudentsPanel from "../components/admin/StudentsPanel.jsx";
 import CertificatesPanel from "../components/admin/CertificatesPanel.jsx";
 import HonorPanel from "../components/admin/HonorPanel.jsx";
 import BlogPanel from "../components/admin/BlogPanel.jsx";
 import MediaPanel from "../components/admin/MediaPanel.jsx";
 import LibraryPanel from "../components/admin/LibraryPanel.jsx";
+import ContentLibraryPanel from "../components/admin/ContentLibraryPanel.jsx";
 import SubjectCatalogPanel from "../components/admin/SubjectCatalogPanel.jsx";
 import AdminReportsPanel from "../components/admin/AdminReportsPanel.jsx";
 import FeesPanel from "../components/admin/FeesPanel.jsx";
 import HomeContentPanel from "../components/admin/HomeContentPanel.jsx";
+import AcademyStatsPanel from "../components/admin/AcademyStatsPanel.jsx";
+import CirclesPanel from "../components/admin/CirclesPanel.jsx";
+import ReviewsPanel from "../components/admin/ReviewsPanel.jsx";
+import TeacherMetaFields from "../components/admin/TeacherMetaFields.jsx";
+import PermissionsPanel from "../components/admin/PermissionsPanel.jsx";
+import DeputiesPanel, { DeputySelfFile } from "../components/admin/DeputiesPanel.jsx";
+import MessagesInboxPanel from "../components/MessagesInboxPanel.jsx";
+import MessageBell from "../components/MessageBell.jsx";
+import WeekNav from "../components/WeekNav.jsx";
+import { defaultWeekStart, filterScheduleByWeek, dateOfDayInWeek, formatYmdShort, formatWeekLabel, normalizeWeekStart, studentSessions, fmtTime, TYPE_LABEL } from "../lib/calendar.js";
+import { emptyTeacherMeta, metaFromSupervisor, metaToPatch, validateTeacherMeta, formatTeacherMetaLine, teacherProgramList, teacherMaxStudentsLabel } from "../lib/teacherMeta.js";
+import { can, isPrimaryAdmin, isStaffRole, ADMIN_PANEL_PERMISSION } from "../lib/permissions.js";
+import { SITE_MENU_ADMIN } from "../lib/siteMenuAdmin.js";
+import { checkContactConflictMessage } from "../lib/uniqueContacts.js";
+import { samePerson } from "../lib/contactNormalize.js";
+import { isStudentPending, isStudentApproved, isStudentRejected, studentStatusLabel, studentStatusClass, isAccountActive, accountActiveLabel } from "../lib/accountStatus.js";
+import { unreadCount } from "../lib/messageNotifs.js";
+import {
+  sessionUserId,
+  tryAcquireSession,
+  releaseLiveSession,
+  useLiveSessionGuard,
+  readStaffSession,
+  writeStaffSession,
+  sessionBusyMessage,
+  sessionDuplicateMessage,
+  sessionKickedMessage,
+  sessionMeta,
+} from "../lib/sessionGuard.js";
+import ExportBar from "../components/ExportBar.jsx";
+import ViewFileBtn, { NameWithView } from "../components/ViewFileBtn.jsx";
+import {
+  buildRegistrationsReport,
+  buildScheduleReport,
+  buildSupervisorsRosterReport,
+  buildLiveSessionsReport,
+  buildManagementReport,
+} from "../lib/reports.js";
 
-const SESSION_KEY = "israa_admin_session";
-const STATUS = { new: "جديد", contacted: "تم التواصل", done: "مكتمل" };
-const STATUS_NEXT = { new: "contacted", contacted: "done", done: "new" };
-const afterWrite = (fn) => setTimeout(fn, 1100);
+function primaryAdminMe() {
+  return { role: "admin", id: "admin", name: "المشرف العام", email: "admin" };
+}
+
+function deputyToMe(d) {
+  return {
+    role: "deputy",
+    id: d.id,
+    name: d.name || "نائب المشرف",
+    email: d.email || "",
+    phone: d.phone || "",
+    title: d.title || "",
+    gender: d.gender || "male",
+    username: d.username || "",
+  };
+}
+
+async function syncSupervisorRemote(id, patch, full) {
+  try {
+    await apiPatch("supervisors", id, patch);
+    return true;
+  } catch (e) {
+    if (full) {
+      try {
+        await apiSave("supervisors", { ...full, ...patch, id });
+        return true;
+      } catch (e2) {
+        throw e2;
+      }
+    }
+    throw e;
+  }
+}
+
+async function syncTeacherProfile(userId, status) {
+  if (!userId) return;
+  try {
+    await apiPatch("profiles", userId, { status });
+  } catch (_) { /* ignore */ }
+  if (!supaOn() || !supabase) return;
+  try {
+    await supabase.from("profiles").update({ status }).eq("id", userId);
+  } catch (_) { /* ignore */ }
+}
 
 function fmtDate(iso) {
   try {
@@ -33,18 +115,61 @@ function fmtDate(iso) {
   } catch (e) { return iso; }
 }
 
+const ADMIN_HASH_PANELS = new Set([
+  "dashboard", "permissions", "deputies", "myfile", "requests", "teacherApprovals", "students",
+  "accounts", "sessions", "messages", "fees", "certs", "reports", "homecontent", "stats", "reviews", "schedule", "circles", "management",
+  "supervisors", "live", "honor", "blog", "media", "library", "reflections",
+  "memorizers", "isnad", "subjects", "settings",
+]);
+
+function readAdminHash() {
+  try {
+    const raw = (window.location.hash || "").replace(/^#/, "");
+    const [p, tab] = raw.split(":");
+    if (p && ADMIN_HASH_PANELS.has(p)) {
+      const filePanels = p === "students" || p === "supervisors" || p === "deputies";
+      return {
+        panel: p,
+        homeTab: p === "homecontent" && tab ? tab : "",
+        fileId: filePanels && tab ? tab : "",
+      };
+    }
+  } catch (_) { /* ignore */ }
+  return { panel: "dashboard", homeTab: "", fileId: "" };
+}
+
+function safeList(getter) {
+  try {
+    const v = getter();
+    return Array.isArray(v) ? v : [];
+  } catch (_) {
+    return [];
+  }
+}
+
 async function getRequests() {
   const rows = await loadRegistrations();
   return rows.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
 }
 
 export default function Admin() {
-  const [authed, setAuthed] = useState(() => !supaOn() && sessionStorage.getItem(SESSION_KEY) === "1");
+  const [staffMe, setStaffMe] = useState(() => {
+    if (supaOn()) return null;
+    return readStaffSession();
+  });
+  const authed = !!staffMe;
   const [email, setEmail] = useState("");
   const [pwd, setPwd] = useState("");
   const [loginError, setLoginError] = useState("");
-  const [panel, setPanel] = useState("dashboard");
+  const [dupTab, setDupTab] = useState(false);
+  const [panel, setPanel] = useState(() => readAdminHash().panel);
+  const [homeTab, setHomeTab] = useState(() => readAdminHash().homeTab);
+  const [fileFocusId, setFileFocusId] = useState(() => readAdminHash().fileId || "");
+  const [msgFocusId, setMsgFocusId] = useState("");
+  const [unreadMsgs, setUnreadMsgs] = useState(0);
+  const [openNavGroups, setOpenNavGroups] = useState(() => ({ academy: true, programs: true, content: true, policies: true }));
   const [theme, setTheme] = useState(() => Store.getTheme());
+  const [permTick, setPermTick] = useState(0);
 
   const [toastMsg, setToastMsg] = useState("");
   const toastT = useRef(null);
@@ -54,22 +179,47 @@ export default function Admin() {
     toastT.current = setTimeout(() => setToastMsg(""), 2600);
   }, []);
 
-  const [requests, setRequests] = useState([]);
-  const [schedule, setSchedule] = useState([]);
-  const [management, setManagement] = useState([]);
-  const [supervisors, setSupervisors] = useState([]);
-  const [progress, setProgress] = useState([]);
-  const [tasks, setTasks] = useState([]);
-  const [exams, setExams] = useState([]);
-  const [live, setLive] = useState([]);
-  const [honors, setHonors] = useState([]);
-  const [blog, setBlog] = useState([]);
-  const [media, setMedia] = useState([]);
-  const [library, setLibrary] = useState([]);
-  const [subjects, setSubjects] = useState([]);
-  const [subjectGrades, setSubjectGrades] = useState([]);
-  const [certificates, setCertificates] = useState([]);
-  const [fees, setFees] = useState([]);
+  async function enterStaff(me) {
+    const got = await tryAcquireSession(sessionUserId(me), sessionMeta(me));
+    if (!got.ok) return got;
+    writeStaffSession(me);
+    setStaffMe(me);
+    setDupTab(false);
+    return { ok: true };
+  }
+
+  useLiveSessionGuard(staffMe ? sessionUserId(staffMe) : "", {
+    enabled: !!staffMe && !dupTab,
+    onBlocked: () => setDupTab(true),
+    onExpired: (reason) => {
+      releaseLiveSession(sessionUserId(staffMe));
+      writeStaffSession(null);
+      setStaffMe(null);
+      if (reason === "idle") toast("انتهت الجلسة بسبب عدم الاستخدام لمدة 30 دقيقة. سجّل الدخول مجددًا.");
+      else if (reason === "kicked") toast(sessionKickedMessage());
+    },
+  });
+
+  const [requests, setRequests] = useState(() => safeList(() => Store.getRegistrations()));
+  const [schedule, setSchedule] = useState(() => safeList(() => Store.getSchedule()));
+  const [management, setManagement] = useState(() => safeList(() => Store.getManagement()));
+  const [supervisors, setSupervisors] = useState(() => safeList(() => Store.getSupervisors()));
+  const [progress, setProgress] = useState(() => safeList(() => Store.getProgress()));
+  const [tasks, setTasks] = useState(() => safeList(() => Store.getTasks()));
+  const [exams, setExams] = useState(() => safeList(() => Store.getExams()));
+  const [live, setLive] = useState(() => safeList(() => Store.getLiveSessions()));
+  const [honors, setHonors] = useState(() => safeList(() => Store.getHonors()));
+  const [blog, setBlog] = useState(() => safeList(() => Store.getBlog()));
+  const [media, setMedia] = useState(() => safeList(() => Store.getMedia()));
+  const [library, setLibrary] = useState(() => safeList(() => Store.getLibrary()));
+  const [reflections, setReflections] = useState(() => safeList(() => Store.getQuranReflections ? Store.getQuranReflections() : []));
+  const [memorizers, setMemorizers] = useState(() => safeList(() => Store.getMemorizerSamples ? Store.getMemorizerSamples() : []));
+  const [isnadReadings, setIsnadReadings] = useState(() => safeList(() => Store.getIsnadReadings ? Store.getIsnadReadings() : []));
+  const [subjects, setSubjects] = useState(() => safeList(() => Store.getSubjects()));
+  const [subjectGrades, setSubjectGrades] = useState(() => safeList(() => Store.getSubjectGrades()));
+  const [muhaffizScores, setMuhaffizScores] = useState(() => safeList(() => Store.getMuhaffizScores ? Store.getMuhaffizScores() : []));
+  const [certificates, setCertificates] = useState(() => safeList(() => Store.getCertificates()));
+  const [fees, setFees] = useState(() => safeList(() => Store.getFees()));
 
   const reloadRequests = useCallback(async () => setRequests(await getRequests()), []);
   const reloadSchedule = useCallback(async () => {
@@ -88,30 +238,77 @@ export default function Admin() {
   const reloadBlog = useCallback(async () => setBlog(await loadBlog()), []);
   const reloadMedia = useCallback(async () => setMedia(await loadMedia()), []);
   const reloadLibrary = useCallback(async () => setLibrary(await loadLibrary()), []);
+  const reloadReflections = useCallback(async () => setReflections(await loadQuranReflections()), []);
+  const reloadMemorizers = useCallback(async () => setMemorizers(await loadMemorizerSamples()), []);
+  const reloadIsnad = useCallback(async () => setIsnadReadings(await loadIsnadReadings()), []);
   const reloadSubjects = useCallback(async () => setSubjects(await loadSubjects()), []);
   const reloadSubjectGrades = useCallback(async () => setSubjectGrades(await loadSubjectGrades()), []);
-  const reloadCertificates = useCallback(async () => setCertificates(Store.getCertificates()), []);
+  const reloadMuhaffizScores = useCallback(async () => setMuhaffizScores(await loadMuhaffizScores()), []);
+  const reloadCertificates = useCallback(async () => {
+    try { setCertificates(await loadCertificates()); }
+    catch (_) { setCertificates(Store.getCertificates()); }
+  }, []);
   const reloadFees = useCallback(async () => setFees(await loadFees()), []);
 
   useEffect(() => {
-    if (!authed) return;
-    reloadRequests();
-    reloadSchedule();
-    reloadManagement();
-    reloadSupervisors();
-    reloadProgress();
-    reloadTasks();
-    reloadExams();
-    reloadLive();
-    reloadHonors();
-    reloadBlog();
-    reloadMedia();
-    reloadLibrary();
-    reloadSubjects();
-    reloadSubjectGrades();
-    reloadCertificates();
-    reloadFees();
-  }, [authed, reloadRequests, reloadSchedule, reloadManagement, reloadSupervisors, reloadProgress, reloadTasks, reloadExams, reloadLive, reloadHonors, reloadBlog, reloadMedia, reloadLibrary, reloadSubjects, reloadSubjectGrades, reloadCertificates, reloadFees]);
+    if (!authed) return undefined;
+    let cancelled = false;
+    const first = [reloadRequests(), reloadSupervisors()];
+    const rest = () => {
+      if (cancelled) return;
+      reloadSchedule();
+      reloadManagement();
+      reloadProgress();
+      reloadTasks();
+      reloadExams();
+      reloadLive();
+      reloadHonors();
+      reloadBlog();
+      reloadMedia();
+      reloadLibrary();
+      reloadReflections();
+      reloadMemorizers();
+      reloadIsnad();
+      reloadSubjects();
+      reloadSubjectGrades();
+      reloadMuhaffizScores();
+      reloadCertificates();
+      reloadFees();
+    };
+    Promise.all(first).then(rest).catch(rest);
+    return () => { cancelled = true; };
+  }, [authed, reloadRequests, reloadSchedule, reloadManagement, reloadSupervisors, reloadProgress, reloadTasks, reloadExams, reloadLive, reloadHonors, reloadBlog, reloadMedia, reloadLibrary, reloadReflections, reloadMemorizers, reloadIsnad, reloadSubjects, reloadSubjectGrades, reloadMuhaffizScores, reloadCertificates, reloadFees]);
+
+  useEffect(() => {
+    if (!authed) return undefined;
+    const onRegs = () => { reloadRequests(); };
+    const onStore = (e) => {
+      if (!e.key || e.key === Store.KEYS.registrations) onRegs();
+    };
+    window.addEventListener("israa-registrations-update", onRegs);
+    window.addEventListener("focus", onRegs);
+    window.addEventListener("storage", onStore);
+    const t = setInterval(reloadRequests, 20000);
+    return () => {
+      window.removeEventListener("israa-registrations-update", onRegs);
+      window.removeEventListener("focus", onRegs);
+      window.removeEventListener("storage", onStore);
+      clearInterval(t);
+    };
+  }, [authed, reloadRequests]);
+
+  useEffect(() => {
+    if (!authed) return undefined;
+    const onUp = () => reloadMuhaffizScores();
+    window.addEventListener("israa-muhaffiz-scores-update", onUp);
+    window.addEventListener("focus", onUp);
+    const t = setInterval(onUp, 20000);
+    return () => {
+      window.removeEventListener("israa-muhaffiz-scores-update", onUp);
+      window.removeEventListener("focus", onUp);
+      clearInterval(t);
+    };
+  }, [authed, reloadMuhaffizScores]);
 
   useEffect(() => { Store.applyTheme(theme); }, [theme]);
   const toggleTheme = () => setTheme((t) => {
@@ -122,38 +319,122 @@ export default function Admin() {
 
   // Navigate between panels and record each step in the browser history
   // so the browser Back button returns to the previous panel/step.
-  const go = useCallback((p) => {
+  // Optional second arg opens a specific home-content section: go("homecontent", "about")
+  const go = useCallback((p, tab) => {
     setPanel(p);
-    const target = `#${p}`;
+    const nextTab = p === "homecontent" && tab ? String(tab) : "";
+    setHomeTab(nextTab);
+    const filePanels = p === "students" || p === "supervisors" || p === "deputies";
+    const nextFile = filePanels && tab ? String(tab) : "";
+    if (filePanels) setFileFocusId(nextFile);
+    const extra = nextTab || nextFile;
+    const target = extra ? `#${p}:${extra}` : `#${p}`;
+    const url = `${window.location.pathname}${window.location.search}${target}`;
     if (window.location.hash !== target) {
-      window.history.pushState({ adminPanel: p }, "", target);
+      window.history.pushState({ adminPanel: p, homeTab: nextTab, fileId: nextFile }, "", url);
     }
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
 
-  // Restore the panel from the URL hash when the user presses Back/Forward,
-  // and seed a baseline entry so the first Back stays inside the admin area.
+  const openStudentFile = useCallback((id) => {
+    if (!id) return;
+    go("students", id);
+  }, [go]);
+
+  const openTeacherFile = useCallback((idOrName) => {
+    const q = String(idOrName || "").trim();
+    if (!q) return;
+    const list = Store.getSupervisors() || [];
+    const hit = list.find((s) => s.id === q)
+      || list.find((s) => String(s.name || "").trim() === q);
+    if (hit) go("supervisors", hit.id);
+  }, [go]);
+
+  const openMessages = useCallback((studentId) => {
+    setMsgFocusId(studentId || "");
+    go("messages");
+  }, [go]);
+
+  // Restore the panel from the URL hash when the user presses Back/Forward.
+  // Ignore home-page hashes (#about, #register, …) that may linger after SPA navigation.
   useEffect(() => {
-    if (!authed) return;
+    if (!authed) return undefined;
     const applyHash = () => {
-      const h = (window.location.hash || "").replace(/^#/, "").split(":")[0];
-      setPanel(h || "dashboard");
+      const raw = (window.location.hash || "").replace(/^#/, "");
+      const p = raw.split(":")[0];
+      if (p && ADMIN_HASH_PANELS.has(p)) {
+        const next = readAdminHash();
+        setPanel(next.panel);
+        setHomeTab(next.homeTab);
+        setFileFocusId(next.fileId || "");
+        return;
+      }
+      setPanel("dashboard");
+      setHomeTab("");
+      setFileFocusId("");
     };
-    if (window.location.hash) {
-      applyHash();
-    } else {
-      window.history.replaceState({ adminPanel: "dashboard" }, "", "#dashboard");
-    }
+    applyHash();
     window.addEventListener("popstate", applyHash);
     return () => window.removeEventListener("popstate", applyHash);
   }, [authed]);
 
   useEffect(() => {
+    const onUp = () => setPermTick((n) => n + 1);
+    window.addEventListener("israa-permissions-update", onUp);
+    return () => window.removeEventListener("israa-permissions-update", onUp);
+  }, []);
+
+  useEffect(() => {
     if (!supaOn()) return;
     import("../lib/auth.js").then(({ getSessionMe }) =>
-      getSessionMe().then((m) => { if (m && m.role === "admin") setAuthed(true); })
+      getSessionMe().then((m) => {
+        if (m && isStaffRole(m.role)) {
+          enterStaff(m);
+        }
+      })
     );
   }, []);
+
+  // عدّاد رسائل غير مقروءة — يجب أن يبقى قبل أي return مبكر (قواعد Hooks)
+  useEffect(() => {
+    if (!authed || !staffMe) return;
+    const refresh = async () => {
+      const list = await loadMessages();
+      const ids = (requests || []).map((r) => r.id);
+      setUnreadMsgs(unreadCount(list || [], {
+        viewerSide: "supervisor",
+        viewerId: staffMe.id || "admin",
+        studentIds: ids,
+      }));
+    };
+    refresh();
+    const onUp = () => refresh();
+    window.addEventListener("israa-messages-update", onUp);
+    const t = setInterval(refresh, 20000);
+    return () => {
+      window.removeEventListener("israa-messages-update", onUp);
+      clearInterval(t);
+    };
+  }, [authed, staffMe, requests]);
+
+  // تنظيف بقايا الصفحة الرئيسية عند الدخول للوحة (intro / modal / تمرير)
+  useEffect(() => {
+    document.title = (Store.getSettings()?.academyName || "أكاديمية و مقرأة الإسراء العالمية") + " | Admin";
+    document.body.classList.remove("intro-active", "modal-open");
+    document.body.style.removeProperty("overflow");
+    document.body.style.removeProperty("height");
+    window.scrollTo(0, 0);
+  }, []);
+
+  // طرد الجلسة إن سُحبت صلاحية دخول اللوحة
+  useEffect(() => {
+    if (!staffMe) return;
+    if (!can(staffMe, "system.adminLogin")) {
+      releaseLiveSession(sessionUserId(staffMe));
+      writeStaffSession(null);
+      setStaffMe(null);
+    }
+  }, [staffMe, permTick]);
 
   async function handleLogin(e) {
     e.preventDefault();
@@ -161,29 +442,75 @@ export default function Admin() {
     if (supaOn()) {
       if (!email.trim() || !pwd) { setLoginError("أدخل البريد وكلمة المرور."); return; }
       const res = await signInAdmin(email.trim(), pwd);
-      if (res.ok) {
-        setAuthed(true);
+      if (res.ok && res.me) {
+        const got = await enterStaff(res.me);
+        if (!got.ok) {
+          setLoginError(got.reason === "duplicate" ? sessionDuplicateMessage() : sessionBusyMessage());
+          return;
+        }
         setLoginError("");
       } else if (res.error === "not_admin") {
-        setLoginError("هذا الحساب ليس مديرًا. اطلب من مدير المقرأة منحك صلاحية admin.");
+        setLoginError("هذا الحساب ليس مشرفًا أو نائب مشرف. اطلب من المشرف العام منحك الصلاحية.");
       } else {
         setLoginError("البريد أو كلمة المرور غير صحيحة.");
       }
       return;
     }
-    if (pwd === Store.getSettings().adminPassword) {
-      sessionStorage.setItem(SESSION_KEY, "1");
-      setAuthed(true);
-    } else {
-      setLoginError("كلمة المرور غير صحيحة، حاول مرة أخرى.");
+
+    const loginId = email.trim();
+    if (!loginId || !pwd) { setLoginError("أدخل اسم المستخدم وكلمة المرور."); return; }
+    // المشرف العام فقط: اسم المستخدم + كلمة المرور، والتحقق على الخادم
+    const adminCheck = await verifyAdminPassword(loginId, pwd);
+    if (adminCheck.offline) { setLoginError("تعذّر الاتصال بالخادم. تحقّق من الاتصال وحاول مرة أخرى."); return; }
+    if (adminCheck.ok) {
+      const me = primaryAdminMe();
+      const got = await enterStaff(me);
+      if (!got.ok) setLoginError(got.reason === "duplicate" ? sessionDuplicateMessage() : sessionBusyMessage());
+      return;
     }
+    {
+      await loadDeputies().catch(() => null);
+      const dep = Store.findDeputyByLogin(loginId);
+      const depCheck = dep ? await verifyAccountPassword("deputies", [dep.id], pwd) : null;
+      if (dep && depCheck && !depCheck.offline && depCheck.matchedId === String(dep.id)) {
+        const me = deputyToMe(dep);
+        if (!can(me, "system.adminLogin")) {
+          setLoginError("حساب النائب لا يملك صلاحية دخول لوحة الإدارة حاليًا.");
+          return;
+        }
+        const got = await enterStaff(me);
+        if (!got.ok) setLoginError(got.reason === "duplicate" ? sessionDuplicateMessage() : sessionBusyMessage());
+        return;
+      }
+    }
+    setLoginError("بيانات الدخول غير صحيحة.");
   }
+
   async function logout() {
     if (supaOn()) await authSignOut();
-    sessionStorage.removeItem(SESSION_KEY);
+    await releaseLiveSession(sessionUserId(staffMe));
+    writeStaffSession(null);
     setEmail("");
     setPwd("");
-    setAuthed(false);
+    setStaffMe(null);
+  }
+
+  if (authed && dupTab) {
+    return (
+      <div className="admin-body">
+        <div className="admin-login" style={{ display: "flex" }}>
+          <div className="admin-login__card">
+            <img src="/assets/logo.png" alt="" className="admin-login__logo" />
+            <h1>الحساب مفتوح في نافذة أخرى</h1>
+            <p>{sessionDuplicateMessage()}</p>
+            <button type="button" className="btn btn--gold btn--block" style={{ marginTop: 16 }} onClick={() => window.location.reload()}>
+              حاول مرة أخرى
+            </button>
+            <Link to="/" className="btn btn--ghost btn--block" style={{ marginTop: 12 }}>← العودة إلى الصفحة الرئيسية</Link>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (!authed) {
@@ -193,15 +520,11 @@ export default function Admin() {
           <form className="admin-login__card" onSubmit={handleLogin}>
             <img src="/assets/logo.png" alt="" className="admin-login__logo" />
             <h1>لوحة الإدارة</h1>
-            <p>مقرأة الإسراء العالمية</p>
+            <p>أكاديمية و مقرأة الإسراء العالمية — مشرف عام أو نائب مشرف</p>
             <div className="field">
-              {supaOn() ? (
-                <>
-                  <label htmlFor="adminEmail">البريد الإلكتروني (حساب المدير)</label>
-                  <input type="email" id="adminEmail" placeholder="admin@mail.com" autoComplete="username"
-                    value={email} onChange={(e) => setEmail(e.target.value)} />
-                </>
-              ) : null}
+              <label htmlFor="adminEmail">اسم المستخدم</label>
+              <input type="text" id="adminEmail" placeholder="أدخل اسم المستخدم" autoComplete="username"
+                value={email} onChange={(e) => setEmail(e.target.value)} />
               <label htmlFor="pwd">كلمة المرور</label>
               <input type="password" id="pwd" placeholder="أدخل كلمة المرور" autoComplete="current-password"
                 value={pwd} onChange={(e) => setPwd(e.target.value)} />
@@ -209,11 +532,6 @@ export default function Admin() {
             <button type="submit" className="btn btn--gold btn--block" style={{ marginTop: 16 }}>دخول</button>
             <div className="admin-login__error">{loginError}</div>
             <Link to="/" className="btn btn--ghost btn--block" style={{ marginTop: 12 }}>← العودة إلى الصفحة الرئيسية</Link>
-            <p style={{ marginTop: 14, fontSize: ".8rem", opacity: .7 }}>
-              {supaOn()
-                ? "سجّل دخولك بحساب مدير (role=admin في Supabase)."
-                : "كلمة المرور الافتراضية: israa2026 (يمكن تغييرها من الإعدادات)"}
-            </p>
           </form>
         </div>
         <div className={"toast" + (toastMsg ? " show" : "")}>{toastMsg}</div>
@@ -221,23 +539,60 @@ export default function Admin() {
     );
   }
 
-  const newCount = requests.filter((r) => r.status === "new").length;
-  const navItem = (p, ic, label, extra) => (
-    <button className={panel === p ? "active" : ""} onClick={() => go(p)}>
-      <span className="admin-nav__ic">{ic}</span> {label} {extra}
-    </button>
-  );
+  void permTick;
+  const may = (permId) => can(staffMe, permId);
+  const mayPanel = (p) => {
+    if (p === "requests") return may("students.approve") || may("students.all");
+    const need = ADMIN_PANEL_PERMISSION[p];
+    return !need || may(need);
+  };
+
+  const newCount = requests.filter((r) => isStudentPending(r)).length;
+  const pendingTeachersCount = supervisors.filter((s) => Store.isSupervisorPending(s)).length;
+  const approvedSupervisors = supervisors.filter((s) => Store.isSupervisorApproved(s));
+  const assignableSupervisors = approvedSupervisors.filter((s) => s.active !== false);
+  const approvedStudents = requests.filter((r) => isStudentApproved(r));
+  const pendingStudents = requests.filter((r) => isStudentPending(r));
+  const fileStudents = requests.filter((r) => !isStudentRejected(r));
+  const navItem = (p, ic, label, extra, tab) => {
+    if (!mayPanel(p)) return null;
+    const active = panel === p && (tab ? homeTab === tab : (p !== "homecontent" || !homeTab));
+    return (
+      <button className={active ? "active" : ""} onClick={() => go(p, tab)}>
+        <span className="admin-nav__ic">{ic}</span> {label} {extra}
+      </button>
+    );
+  };
+
+  const siteItemActive = (it) => {
+    if (panel !== it.panel) return false;
+    if (it.tab) return homeTab === it.tab;
+    return it.panel !== "homecontent";
+  };
+
+  const toggleNavGroup = (id) => {
+    setOpenNavGroups((o) => ({ ...o, [id]: !o[id] }));
+  };
 
   return (
     <div className="admin-body">
       <div className="admin-topbar">
-        <div className="container admin-topbar__brand" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div className="container admin-topbar__inner">
           <div className="admin-topbar__brand">
             <img src="/assets/logo.png" alt="" />
-            <b>لوحة الإدارة</b>
+            <div className="admin-topbar__titles">
+              <b>{staffMe.role === "deputy" ? "لوحة نائب المشرف" : "لوحة المشرف العام"}</b>
+              <span className="admin-topbar__who">{staffMe.name}</span>
+            </div>
           </div>
           <div className="admin-topbar__actions">
-            <Link to="/" className="btn btn--gold btn--sm">🏠 الصفحة الرئيسية</Link>
+            <MessageBell
+              viewerId={staffMe.id || "admin"}
+              viewerSide="supervisor"
+              students={approvedStudents}
+              onOpen={openMessages}
+            />
+            <Link to="/" className="btn btn--gold btn--sm">🏠 الرئيسية</Link>
             <button className="theme-toggle" type="button" aria-label="الوضع الليلي / النهاري" onClick={toggleTheme}>
               {theme === "light" ? "☀️" : "🌙"}
             </button>
@@ -251,30 +606,65 @@ export default function Admin() {
           <div className="admin-nav__group">
             <span className="admin-nav__label">عام</span>
             {navItem("dashboard", "▦", "لوحة التحكم")}
+            {navItem("permissions", "⚖", "الصلاحيات")}
+            {isPrimaryAdmin(staffMe) && navItem("deputies", "👤", "ملف نائب المشرف")}
+            {staffMe.role === "deputy" && navItem("myfile", "🪪", "ملفي الشخصي")}
             <Link to="/" className="admin-nav__link"><span className="admin-nav__ic">⌂</span> الصفحة الرئيسية</Link>
           </div>
           <div className="admin-nav__group">
-            <span className="admin-nav__label">التسجيل</span>
-            {navItem("requests", "✉", "الطلبات", <span className="badge">{newCount}</span>)}
+            <span className="admin-nav__label">الأشخاص والتشغيل</span>
+            {navItem("requests", "✉", "طلبات الطلاب", newCount > 0 ? <span className="badge">{newCount}</span> : null)}
+            {navItem("teacherApprovals", "✔", "موافقات المعلّمين", pendingTeachersCount > 0 ? <span className="badge">{pendingTeachersCount}</span> : null)}
             {navItem("students", "🎓", "ملفات الطلاب")}
-            {navItem("reports", "📋", "التقارير")}
+            {navItem("accounts", "🔑", "دليل الحسابات")}
+            {navItem("messages", "💬", "الرسائل", unreadMsgs ? <span className="badge">{unreadMsgs}</span> : null)}
             {navItem("fees", "💰", "المستحقات المالية")}
             {navItem("certs", "📜", "الشهادات الصادرة")}
+            {navItem("reports", "📋", "التقارير")}
           </div>
+
+          {SITE_MENU_ADMIN.map((g) => {
+            const visible = g.items.filter((it) => may(it.perm));
+            if (!visible.length) return null;
+            const open = openNavGroups[g.id] !== false;
+            return (
+              <div className="admin-nav__group" key={g.id}>
+                <button
+                  type="button"
+                  className={"admin-nav__group-toggle" + (visible.some(siteItemActive) ? " has-active" : "")}
+                  onClick={() => toggleNavGroup(g.id)}
+                  aria-expanded={open}
+                >
+                  <span className="admin-nav__ic">{g.ic}</span>
+                  <span>{g.ar}</span>
+                  <span className="admin-nav__caret">{open ? "▾" : "◂"}</span>
+                </button>
+                {open && (
+                  <div className="admin-nav__sub">
+                    {visible.map((it) => (
+                      <button
+                        key={it.id}
+                        type="button"
+                        className={siteItemActive(it) ? "active" : ""}
+                        onClick={() => go(it.panel, it.tab)}
+                      >
+                        {it.ar}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
           <div className="admin-nav__group">
-            <span className="admin-nav__label">المحتوى</span>
-            {navItem("homecontent", "🏠", "الصفحة الرئيسية")}
-            {navItem("schedule", "◷", "الجدول")}
+            <span className="admin-nav__label">محتوى إضافي</span>
+            {navItem("homecontent", "🏠", "كل محتوى الموقع")}
             {navItem("live", "🔴", "الحلقات المباشرة")}
-            {navItem("management", "☗", "إدارة المقرأة")}
-            {navItem("supervisors", "✦", "المعلّمون")}
-            {navItem("blog", "📝", "المدوّنة")}
-            {navItem("media", "🎧", "المركز الإعلامي")}
-            {navItem("library", "📚", "المكتبة")}
-            {navItem("honor", "🏅", "لوحة الشرف")}
           </div>
           <div className="admin-nav__group">
-            <span className="admin-nav__label">الحساب</span>
+            <span className="admin-nav__label">النظام</span>
+            {navItem("sessions", "🟢", "الجلسات")}
             {navItem("settings", "⚙", "الإعدادات")}
             <button className="admin-nav__link" onClick={logout}><span className="admin-nav__ic">⏻</span> تسجيل الخروج</button>
           </div>
@@ -282,60 +672,151 @@ export default function Admin() {
 
         <div>
           {panel === "dashboard" && (
-            <DashboardPanel requests={requests} schedule={schedule} management={management} go={go} />
+            <DashboardPanel
+              requests={requests}
+              schedule={schedule}
+              live={live}
+              supervisors={approvedSupervisors}
+              management={management}
+              pendingTeachers={pendingTeachersCount}
+              go={go}
+              staffMe={staffMe}
+              mayPanel={mayPanel}
+              may={may}
+            />
           )}
-          {panel === "requests" && (
-            <RequestsPanel requests={requests} supervisors={supervisors} reload={reloadRequests} toast={toast} />
+          {panel === "permissions" && mayPanel("permissions") && <PermissionsPanel toast={toast} />}
+          {panel === "deputies" && isPrimaryAdmin(staffMe) && <DeputiesPanel toast={toast} go={go} focusId={panel === "deputies" ? fileFocusId : ""} />}
+          {panel === "myfile" && staffMe.role === "deputy" && <DeputySelfFile staffMe={staffMe} toast={toast} />}
+          {panel === "requests" && mayPanel("requests") && (
+            <RequestsPanel
+              requests={requests}
+              supervisors={assignableSupervisors}
+              schedule={schedule}
+              reload={reloadRequests}
+              toast={toast}
+              canAssignTeacher={may("students.assignTeacher")}
+              onOpenStudent={openStudentFile}
+              onOpenTeacher={openTeacherFile}
+            />
           )}
-          {panel === "homecontent" && (
-            <HomeContentPanel toast={toast} />
+          {panel === "teacherApprovals" && mayPanel("teacherApprovals") && (
+            <TeacherApprovalsPanel supervisors={supervisors} reload={reloadSupervisors} toast={toast} />
           )}
-          {panel === "schedule" && (
-            <SchedulePanel schedule={schedule} reload={reloadSchedule} toast={toast} />
+          {panel === "homecontent" && mayPanel("homecontent") && (
+            <HomeContentPanel toast={toast} initialTab={homeTab || undefined} />
           )}
-          {panel === "management" && (
+          {panel === "stats" && mayPanel("stats") && (
+            <AcademyStatsPanel toast={toast} />
+          )}
+          {panel === "reviews" && mayPanel("reviews") && (
+            <ReviewsPanel toast={toast} />
+          )}
+          {panel === "schedule" && mayPanel("schedule") && (
+            <SchedulePanel schedule={schedule} reload={reloadSchedule} toast={toast} supervisors={assignableSupervisors} />
+          )}
+          {panel === "circles" && mayPanel("circles") && (
+            <CirclesPanel toast={toast} supervisors={assignableSupervisors} />
+          )}
+          {panel === "management" && mayPanel("management") && (
             <ManagementPanel management={management} reload={reloadManagement} toast={toast} />
           )}
-          {panel === "supervisors" && (
-            <SupervisorsPanel supervisors={supervisors} reload={reloadSupervisors} toast={toast} />
+          {panel === "supervisors" && mayPanel("supervisors") && (
+            <SupervisorsPanel
+              supervisors={approvedSupervisors}
+              students={approvedStudents}
+              reload={reloadSupervisors}
+              toast={toast}
+              canChangePassword={may("users.changePassword")}
+              focusId={panel === "supervisors" ? fileFocusId : ""}
+              onOpenStudent={openStudentFile}
+            />
           )}
-          {panel === "live" && (
+          {panel === "live" && mayPanel("live") && (
             <LivePanel live={live} schedule={schedule} reload={reloadLive} toast={toast} />
           )}
-          {panel === "honor" && (
+          {panel === "honor" && mayPanel("honor") && (
             <HonorPanel honors={honors} reload={reloadHonors} toast={toast} />
           )}
-          {panel === "blog" && (
-            <BlogPanel posts={blog} reload={reloadBlog} toast={toast} defaultAuthor="إدارة المقرأة" />
+          {panel === "blog" && mayPanel("blog") && (
+            <BlogPanel posts={blog} reload={reloadBlog} toast={toast} defaultAuthor={staffMe.name || "إدارة المقرأة"} />
           )}
-          {panel === "media" && (
+          {panel === "media" && mayPanel("media") && (
             <MediaPanel items={media} reload={reloadMedia} toast={toast} />
           )}
-          {panel === "library" && (
+          {panel === "library" && mayPanel("library") && (
             <LibraryPanel items={library} reload={reloadLibrary} toast={toast} />
           )}
-          {panel === "students" && (
+          {panel === "reflections" && mayPanel("reflections") && (
+            <ContentLibraryPanel sectionKey="reflections" items={reflections} reload={reloadReflections} toast={toast} />
+          )}
+          {panel === "memorizers" && mayPanel("memorizers") && (
+            <ContentLibraryPanel sectionKey="memorizers" items={memorizers} reload={reloadMemorizers} toast={toast} />
+          )}
+          {panel === "isnad" && mayPanel("isnad") && (
+            <ContentLibraryPanel sectionKey="isnad" items={isnadReadings} reload={reloadIsnad} toast={toast} />
+          )}
+          {panel === "students" && mayPanel("students") && (
             <StudentsPanel
-              students={requests}
+              students={fileStudents}
+              pendingRequests={pendingStudents}
+              onOpenRequests={() => go("requests")}
               progress={progress}
               tasks={tasks}
               exams={exams}
               subjects={subjects}
               subjectGrades={subjectGrades}
+              muhaffizScores={muhaffizScores}
+              supervisors={assignableSupervisors}
               reloadProgress={reloadProgress}
               reloadTasks={reloadTasks}
               reloadExams={reloadExams}
               reloadSubjectGrades={reloadSubjectGrades}
+              reloadMuhaffizScores={reloadMuhaffizScores}
+              reloadStudents={reloadRequests}
               toast={toast}
-              showCohortChart
-              showGradesCohort
-              isAdmin
+              showCohortChart={may("progress.editAssigned") || may("grades.all")}
+              showGradesCohort={may("grades.all")}
+              allowProfileEdit
+              allowCreate={may("students.create")}
+              canAssignTeacher={may("students.assignTeacher")}
+              canEditGrades={may("grades.all")}
+              canEditProgress={may("progress.editAssigned") || may("grades.all")}
+              canIssueCert={may("certs.issue")}
+              canChangePassword={may("users.changePassword")}
+              panelTitle="ملفات الطلاب"
+              panelSubtitle="اضغط العين بجانب الاسم لفتح ملف الطالب. عين المعلّم تفتح ملفه."
+              focusId={panel === "students" ? fileFocusId : ""}
+              onOpenTeacher={openTeacherFile}
             />
           )}
-          {panel === "fees" && (
-            <FeesPanel students={requests} fees={fees} reload={reloadFees} toast={toast} />
+          {panel === "accounts" && mayPanel("accounts") && (
+            <UsersAccountsPanel
+              students={fileStudents}
+              supervisors={supervisors}
+              toast={toast}
+              go={go}
+              staffMe={staffMe}
+              canChangePassword={may("users.changePassword")}
+              reloadStudents={reloadRequests}
+              reloadSupervisors={reloadSupervisors}
+            />
           )}
-          {panel === "reports" && (
+          {panel === "messages" && mayPanel("messages") && (
+            <MessagesInboxPanel
+              students={approvedStudents}
+              viewerId={staffMe.id || "admin"}
+              viewerSide="supervisor"
+              toast={toast}
+              initialStudentId={msgFocusId}
+              title="صندوق رسائل الطلاب"
+              subtitle="اقرأ رسائل الطلاب واردّ عليها هنا مباشرة دون فتح ملف الطالب."
+            />
+          )}
+          {panel === "fees" && mayPanel("fees") && (
+            <FeesPanel students={approvedStudents} fees={fees} reload={reloadFees} toast={toast} onOpenStudent={openStudentFile} />
+          )}
+          {panel === "reports" && mayPanel("reports") && (
             <AdminReportsPanel
               requests={requests}
               progress={progress}
@@ -345,16 +826,39 @@ export default function Admin() {
               subjectGrades={subjectGrades}
               schedule={schedule}
               live={live}
-              supervisors={supervisors}
+              supervisors={assignableSupervisors}
               certificates={certificates}
               toast={toast}
             />
           )}
-          {panel === "certs" && (
-            <CertificatesPanel toast={toast} />
+          {panel === "certs" && mayPanel("certs") && (
+            <CertificatesPanel toast={toast} onOpenStudent={openStudentFile} onOpenTeacher={openTeacherFile} />
           )}
-          {panel === "settings" && (
-            <SettingsPanel toast={toast} reloadAll={() => { reloadSchedule(); reloadManagement(); }} />
+          {panel === "sessions" && mayPanel("sessions") && (
+              <LiveSessionsPanel
+                students={fileStudents}
+                supervisors={supervisors}
+                staffMe={staffMe}
+                toast={toast}
+              />
+          )}
+          {panel === "settings" && mayPanel("settings") && (
+            <>
+              {mayPanel("sessions") && (
+              <LiveSessionsPanel
+                students={fileStudents}
+                supervisors={supervisors}
+                staffMe={staffMe}
+                toast={toast}
+              />
+              )}
+              <SettingsPanel
+                toast={toast}
+                reloadAll={() => { reloadSchedule(); reloadManagement(); }}
+                canChangePassword={may("users.changePassword")}
+                canManageSubjects={may("system.subjects")}
+              />
+            </>
           )}
         </div>
       </div>
@@ -365,166 +869,536 @@ export default function Admin() {
 }
 
 /* ===================== DASHBOARD ===================== */
-function DashboardPanel({ requests, schedule, management, go }) {
-  const newCount = requests.filter((r) => r.status === "new").length;
-  const cards = [
-    { p: "homecontent", ic: "🏠", t: "الصفحة الرئيسية", s: "كلمة المدير والنصوص والبنود الظاهرة للزوار" },
-    { p: "requests", ic: "📥", t: "الطلبات", s: "استعراض ومعالجة طلبات التسجيل" },
-    { p: "fees", ic: "💰", t: "المستحقات المالية", s: "رسوم ومستحقات الطلاب" },
-    { p: "reports", ic: "📋", t: "التقارير", s: "تقارير الطلاب والإنجاز والدرجات والمعلّمين" },
-    { p: "schedule", ic: "🗓️", t: "الجدول", s: "إدارة مواعيد التسميع والدروس" },
-    { p: "media", ic: "🎧", t: "المركز الإعلامي", s: "إضافة بودكاست ومحاضرات وفيديوهات وقصص" },
-    { p: "library", ic: "📚", t: "المكتبة", s: "كتب ومصادر وروابط تحميل في قسم المكتبة" },
-    { p: "management", ic: "👥", t: "إدارة المقرأة", s: "أعضاء الفريق الظاهرون في الموقع" },
-    { p: "settings", ic: "⚙️", t: "الإعدادات", s: "بيانات الموقع والربط والأمان" },
-  ];
+function DashboardPanel({ requests, schedule, live = [], supervisors = [], management, pendingTeachers = 0, go, staffMe, mayPanel, may }) {
+  const newCount = requests.filter((r) => isStudentPending(r)).length;
+  const approvedCount = requests.filter((r) => isStudentApproved(r)).length;
+  const siteGroups = SITE_MENU_ADMIN.map((g) => ({
+    title: g.ar,
+    cards: g.items
+      .filter((it) => !may || may(it.perm))
+      .map((it) => ({
+        p: it.panel,
+        tab: it.tab,
+        ic: g.ic,
+        t: it.ar,
+        s: it.tab ? "تعديل نصوص وبنود هذا القسم" : "إدارة المحتوى من لوحته الخاصة",
+      })),
+  })).filter((g) => g.cards.length);
+
+  const groups = [
+    {
+      title: "الأشخاص والتشغيل",
+      cards: [
+        { p: "accounts", ic: "🔑", t: "دليل الحسابات", s: "كل المستخدمين وكلمات المرور في جدول قابل للتعديل" },
+        { p: "students", ic: "🎓", t: "ملفات الطلاب", s: "إنشاء وتعديل أي ملف طالب وتعيين المعلّم" },
+        { p: "messages", ic: "💬", t: "الرسائل", s: "قراءة والرد على رسائل الطلاب دون فتح ملفاتهم" },
+        { p: "requests", ic: "📥", t: "طلبات الطلاب", s: "معالجة طلبات التسجيل الجديدة" },
+        { p: "teacherApprovals", ic: "✔", t: "موافقات المعلّمين", s: "اعتماد الحسابات وتعيين التخصص" },
+        { p: "fees", ic: "💰", t: "المستحقات", s: "رسوم ومستحقات الطلاب" },
+        { p: "certs", ic: "📜", t: "الشهادات", s: "الشهادات الصادرة" },
+        { p: "reports", ic: "📋", t: "التقارير", s: "تقارير شاملة للطلاب والمعلّمين" },
+      ],
+    },
+    ...siteGroups,
+    {
+      title: "محتوى إضافي والنظام",
+      cards: [
+        { p: "homecontent", ic: "🏠", t: "كل محتوى الموقع", s: "كل النصوص والأقسام الظاهرة للزوّار" },
+        { p: "live", ic: "🔴", t: "الحلقات المباشرة", s: "إدارة اللقاءات والروابط" },
+        { p: "permissions", ic: "⚖", t: "الصلاحيات", s: "مشرف / نائب / معلّم / طالب — مجموعة أو شخص" },
+        { p: "deputies", ic: "👤", t: "ملف نائب المشرف", s: "تعريف وإعداد ملفات نواب المشرف العام" },
+        { p: "myfile", ic: "🪪", t: "ملفي الشخصي", s: "عرض ملفك الكامل: الهوية والتواصل والمسؤوليات" },
+        { p: "settings", ic: "⚙️", t: "الإعدادات", s: "الجلسات الشغّالة، الموقع، النسخ الاحتياطي والأمان" },
+        { p: "sessions", ic: "🟢", t: "الجلسات", s: "من المتصل الآن — Online / Offline وKick out" },
+      ],
+    },
+  ].map((g) => ({
+    ...g,
+    cards: g.cards.filter((c) => {
+      if (c.p === "deputies") return isPrimaryAdmin(staffMe);
+      if (c.p === "myfile") return staffMe?.role === "deputy";
+      if (c.tab) return !may || may("content.home");
+      return !mayPanel || mayPanel(c.p);
+    }),
+  })).filter((g) => g.cards.length);
   return (
     <section className="admin-panel active">
       <div className="dash-welcome">
         <div className="dash-welcome__text">
-          <span className="dash-welcome__tag">لوحة تحكم الإدارة</span>
-          <h2>مرحبًا بك في مقرأة الإسراء العالمية</h2>
-          <p>تم تسجيل الدخول بصلاحية المدير العام</p>
+          <span className="dash-welcome__tag">{staffMe?.role === "deputy" ? "نائب المشرف العام" : "لوحة المشرف العام"}</span>
+          <h2>مرحبًا {staffMe?.name || "بك"} في أكاديمية و مقرأة الإسراء العالمية</h2>
+          <p>
+            {staffMe?.role === "deputy"
+              ? "تعمل بصلاحيات نائب المشرف حسب ما فعّله المشرف العام."
+              : "عدّل أقسام الموقع بنفس ترتيب القائمة: المقرأة، البرامج، المحتوى، واللوائح — مع صلاحية كاملة للتشغيل والنظام."}
+          </p>
         </div>
         <img src="/assets/logo.png" alt="" className="dash-welcome__logo" />
       </div>
       <div className="admin-stats">
-        <div className="admin-stat"><b>{requests.length}</b><span>إجمالي الطلبات</span></div>
-        <div className="admin-stat"><b>{newCount}</b><span>طلبات جديدة</span></div>
-        <div className="admin-stat"><b>{schedule.length}</b><span>مواعيد الجدول</span></div>
+        <div className="admin-stat" style={{ cursor: "pointer" }} onClick={() => go("students")}><b>{approvedCount}</b><span>الطلاب المعتمدون</span></div>
+        <div className="admin-stat" style={{ cursor: "pointer" }} onClick={() => go("requests")}><b>{newCount}</b><span>طلبات طلاب بانتظار الموافقة</span></div>
+        <div className="admin-stat" style={{ cursor: "pointer" }} onClick={() => go("supervisors")}><b>{supervisors.length}</b><span>المعلّمون</span></div>
+        <div className="admin-stat" style={{ cursor: pendingTeachers ? "pointer" : undefined }} onClick={() => pendingTeachers && go("teacherApprovals")}>
+          <b>{pendingTeachers}</b><span>موافقات معلّمين</span>
+        </div>
+        <div className="admin-stat" style={{ cursor: "pointer" }} onClick={() => go("schedule")}><b>{schedule.length}</b><span>حصص الجدول</span></div>
+        <div className="admin-stat" style={{ cursor: "pointer" }} onClick={() => go("live")}><b>{live.length}</b><span>حلقات مباشرة</span></div>
         <div className="admin-stat"><b>{management.length}</b><span>أعضاء الإدارة</span></div>
       </div>
-      <h3 className="dash-subtitle">العناصر الرئيسية</h3>
-      <div className="dash-actions">
-        {cards.map((c) => (
-          <button className="dash-card" key={c.p} onClick={() => go(c.p)}>
-            <span className="dash-card__ic">{c.ic}</span><b>{c.t}</b><span>{c.s}</span>
-          </button>
-        ))}
+      {groups.map((g) => (
+        <div key={g.title}>
+          <h3 className="dash-subtitle">{g.title}</h3>
+          <div className="dash-actions">
+            {g.cards.map((c) => (
+              <button className="dash-card" key={(c.tab ? c.tab + ":" : "") + c.p + c.t} onClick={() => go(c.p, c.tab)}>
+                <span className="dash-card__ic">{c.ic}</span><b>{c.t}</b><span>{c.s}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/* ===================== TEACHER APPROVALS ===================== */
+function findSupervisorTarget(s, list) {
+  const all = list || [];
+  const twins = all.filter((o) => o && o.id !== s.id && samePerson(o, s, { allowName: true }));
+  return twins.find((o) => Store.isSupervisorApproved(o)) || twins[0] || s;
+}
+
+function TeacherApprovalsPanel({ supervisors, reload, toast }) {
+  const pending = (supervisors || []).filter((s) => {
+    if (!Store.isSupervisorPending(s)) return false;
+    return !(supervisors || []).some((o) =>
+      o.id !== s.id && Store.isSupervisorApproved(o) && samePerson(o, s, { allowName: true })
+    );
+  });
+  const GLABEL = { male: "ذكر", female: "أنثى" };
+  const [drafts, setDrafts] = useState({});
+  const [errors, setErrors] = useState({});
+  const [busyId, setBusyId] = useState("");
+
+  function draftOf(s) {
+    return drafts[s.id] || metaFromSupervisor(s);
+  }
+
+  function setDraft(s, meta) {
+    setDrafts((d) => ({ ...d, [s.id]: meta }));
+    setErrors((e) => {
+      if (!e[s.id]) return e;
+      const next = { ...e };
+      delete next[s.id];
+      return next;
+    });
+  }
+
+  function dropLocalTwins(keepId, person) {
+    (supervisors || []).forEach((row) => {
+      if (row.id !== keepId && samePerson(row, person, { allowName: true })) {
+        Store.removeSupervisor(row.id);
+      }
+    });
+  }
+
+  async function approve(s) {
+    const twin = findSupervisorTarget(s, supervisors);
+    if (twin.id !== s.id && Store.isSupervisorApproved(twin)) {
+      Store.removeSupervisor(s.id);
+      try { await apiRemove("supervisors", s.id); } catch (_) { /* نسخة محلية فقط */ }
+      dropLocalTwins(twin.id, s);
+      await reload();
+      toast("هذا المعلّم معتمد مسبقًا على الخادم — أُزيل الطلب المكرر");
+      return;
+    }
+
+    const meta = draftOf(s);
+    const err = validateTeacherMeta(meta, { requireAll: true });
+    if (err) {
+      setErrors((e) => ({ ...e, [s.id]: err }));
+      toast(err + " — اختر الدور والتخصص والدرجة ثم اضغط الموافقة.");
+      return;
+    }
+    const patch = { status: "approved", ...metaToPatch(meta) };
+    const targetId = twin.id || s.id;
+    setBusyId(s.id);
+    Store.updateSupervisor(targetId, patch);
+    if (targetId !== s.id) Store.removeSupervisor(s.id);
+    dropLocalTwins(targetId, { ...s, ...twin });
+    try {
+      await syncSupervisorRemote(targetId, patch, { ...twin, ...s, ...patch, id: targetId });
+      await syncTeacherProfile(s.userId || twin.userId, "done");
+      setDrafts((d) => {
+        const next = { ...d };
+        delete next[s.id];
+        return next;
+      });
+      setErrors((e) => {
+        const next = { ...e };
+        delete next[s.id];
+        return next;
+      });
+      await reload();
+      toast("تمت الموافقة وتعيين التخصص والدرجة. يمكن للمعلّم الدخول الآن.");
+    } catch (e) {
+      const msg = (e && e.message) ? String(e.message) : "تعذّر حفظ الموافقة على الخادم";
+      setErrors((errMap) => ({ ...errMap, [s.id]: msg }));
+      toast(msg);
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  async function reject(s) {
+    if (!confirm("رفض طلب هذا المعلّم/ة؟")) return;
+    const patch = { status: "rejected", role: "", specialty: "", rank: "", active: false };
+    setBusyId(s.id);
+    Store.updateSupervisor(s.id, patch);
+    try {
+      await syncSupervisorRemote(s.id, patch, { ...s, ...patch });
+      await syncTeacherProfile(s.userId, "new");
+      await reload();
+      toast("تم رفض الطلب");
+    } catch (e) {
+      toast((e && e.message) ? String(e.message) : "تعذّر حفظ الرفض على الخادم");
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  async function remove(s) {
+    if (!confirm("حذف طلب التسجيل نهائيًا؟")) return;
+    Store.removeSupervisor(s.id);
+    try {
+      await apiRemove("supervisors", s.id);
+    } catch (_) { /* قد تكون النسخة محلية فقط */ }
+    await reload();
+    toast("تم حذف الطلب");
+  }
+
+  return (
+    <section className="admin-panel active">
+      <div className="admin-stats">
+        <div className="admin-stat"><b>{pending.length}</b><span>بانتظار الموافقة</span></div>
+      </div>
+      <div className="admin-card">
+        <div className="admin-head-row">
+          <div>
+            <h2>موافقات المعلّمين</h2>
+            <p className="muted">حدّد الدور والتخصص والدرجة والبرامج ثم وافق ليتمكّن المعلّم من الدخول.</p>
+          </div>
+        </div>
+        {!pending.length ? (
+          <p className="schedule__empty" style={{ padding: "1.5rem 0" }}>لا توجد طلبات معلّمين بانتظار الموافقة.</p>
+        ) : (
+          <div style={{ display: "grid", gap: 18 }}>
+            {pending.map((s) => {
+              const meta = draftOf(s);
+              const cardErr = errors[s.id] || "";
+              return (
+                <div key={s.id} className="admin-card" style={{ margin: 0, boxShadow: "none", border: "1px solid var(--line, rgba(0,0,0,.08))" }}>
+                  <div className="admin-head-row" style={{ marginBottom: 12 }}>
+                    <div>
+                      <h3 style={{ margin: 0, fontSize: "1.05rem" }}>{s.name}</h3>
+                      <p className="muted" style={{ margin: "4px 0 0" }}>
+                        {GLABEL[s.gender] || "—"}
+                        {s.email ? ` · ${s.email}` : ""}
+                        {s.phone ? ` · ${s.phone}` : ""}
+                        {s.createdAt ? ` · ${fmtDate(s.createdAt)}` : ""}
+                      </p>
+                    </div>
+                  </div>
+                  <TeacherMetaFields
+                    meta={meta}
+                    onChange={(m) => setDraft(s, m)}
+                    gender={s.gender || "male"}
+                    idPrefix={"ap-" + s.id}
+                    compact
+                  />
+                  {cardErr ? (
+                    <p className="form-error" role="alert" style={{ margin: "10px 0 0", color: "#b42318", fontWeight: 700 }}>
+                      {cardErr}
+                    </p>
+                  ) : null}
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 14 }}>
+                    <button type="button" className="btn btn--gold btn--sm" disabled={busyId === s.id} onClick={() => approve(s)}>
+                      {busyId === s.id ? "جاري الاعتماد…" : "موافقة واعتماد"}
+                    </button>
+                    <button type="button" className="btn btn--gold-outline btn--sm" disabled={busyId === s.id} onClick={() => reject(s)}>رفض</button>
+                    <button type="button" className="btn btn--danger btn--sm" disabled={busyId === s.id} onClick={() => remove(s)}>حذف</button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </section>
   );
 }
 
 /* ===================== REQUESTS ===================== */
-function RequestsPanel({ requests, supervisors, reload, toast }) {
-  const counts = {
-    total: requests.length,
-    new: requests.filter((r) => r.status === "new").length,
-    contacted: requests.filter((r) => r.status === "contacted").length,
-    done: requests.filter((r) => r.status === "done").length,
-  };
-  // المعلّمون المتاحون لطالبٍ حسب جنسه (لا يُسند معلّم ذكر لطالبة وبالعكس).
+function RequestsPanel({ requests, supervisors, schedule = [], reload, toast, canAssignTeacher = true, onOpenStudent, onOpenTeacher }) {
+  const pending = (requests || []).filter((r) => isStudentPending(r));
+  const processed = (requests || []).filter((r) => !isStudentPending(r));
+  const [draftTeacher, setDraftTeacher] = useState({});
   const supsFor = (gender) =>
-    (supervisors || []).filter((s) => s.name && (!gender || !s.gender || s.gender === gender));
+    (supervisors || []).filter((s) => s.name && s.active !== false && (!gender || !s.gender || s.gender === gender));
   const GLABEL = { male: "ذكر", female: "أنثى" };
 
-  function cycleStatus(r) {
-    const next = STATUS_NEXT[r.status] || "new";
-    if (cloudOn()) { Cloud.admin("reg_update", { id: r.id, patch: { status: next } }); toast("جارٍ التحديث…"); afterWrite(reload); }
-    else { Store.updateRegistration(r.id, { status: next }); reload(); }
+  function teacherOf(r) {
+    const d = draftTeacher[r.id];
+    return (d !== undefined ? d : (r.supervisor || "")).trim();
   }
 
-  function assignSupervisor(r, value) {
-    const v = (value || "").trim();
-    if (v === (r.supervisor || "")) return;
-    if (cloudOn()) { Cloud.admin("reg_update", { id: r.id, patch: { supervisor: v } }); toast("جارٍ حفظ المعلّم…"); afterWrite(reload); }
-    else { Store.updateRegistration(r.id, { supervisor: v }); reload(); toast(v ? "تم تعيين المعلّم" : "تم إلغاء المعلّم"); }
+  function sessionsFor(r, teacher) {
+    return studentSessions(schedule, {
+      program: r.program,
+      supervisor: teacher,
+      gender: r.gender,
+    }).slice(0, 8);
   }
 
-  function onSupChange(r, val) {
-    if (val === "__other__") {
-      const name = prompt("اكتب اسم المعلّم:", r.supervisor || "");
-      if (name === null) return;
-      assignSupervisor(r, name);
-    } else {
-      assignSupervisor(r, val);
+  async function syncStudentProfile(id, patch) {
+    if (!id) return;
+    try { await apiPatch("profiles", id, patch); } catch (_) { /* optional */ }
+  }
+
+  function setTeacherDraft(r, value) {
+    if (!canAssignTeacher) { toast("ليست لديك صلاحية تعيين معلّم"); return; }
+    setDraftTeacher((d) => ({ ...d, [r.id]: value }));
+  }
+
+  async function approve(r) {
+    const teacher = teacherOf(r);
+    if (!teacher) { toast("عيّن معلّمًا قبل الموافقة لربط الطالب بحلقاته"); return; }
+    const patch = { status: "approved", supervisor: teacher };
+    Store.updateRegistration(r.id, patch);
+    let saved = null;
+    try {
+      saved = await apiPatch("registrations", r.id, patch);
+    } catch (err) {
+      toast((err && err.message) ? String(err.message) : "تعذّر حفظ الموافقة على الخادم");
+      return;
     }
+    await syncStudentProfile(r.id, { status: "approved", supervisor: teacher, program: r.program || "" });
+    setDraftTeacher((d) => {
+      const next = { ...d };
+      delete next[r.id];
+      return next;
+    });
+    reload();
+    toast(saved && saved.studentNo
+      ? `تمت الموافقة — رقم الطالب: ${saved.studentNo}`
+      : "تمت الموافقة وربط الطالب بالمعلّم والجدول");
   }
+
+  async function reject(r) {
+    if (!confirm("رفض طلب هذا الطالب/ة؟ لن يتمكن من إكمال التسجيل.")) return;
+    const patch = { status: "rejected", supervisor: "" };
+    Store.updateRegistration(r.id, patch);
+    try {
+      await apiPatch("registrations", r.id, patch);
+    } catch (err) {
+      toast((err && err.message) ? String(err.message) : "تعذّر حفظ الرفض على الخادم");
+      return;
+    }
+    await syncStudentProfile(r.id, { status: "rejected" });
+    reload();
+    toast("تم رفض الطلب");
+  }
+
   function remove(r) {
-    if (!confirm("حذف هذا الطلب؟")) return;
-    if (cloudOn()) { Cloud.admin("reg_remove", { id: r.id }); toast("جارٍ الحذف…"); afterWrite(reload); }
-    else { Store.removeRegistration(r.id); reload(); toast("تم حذف الطلب"); }
+    if (!confirm("حذف هذا الطلب نهائيًا؟")) return;
+    persistLocal(
+      () => Store.removeRegistration(r.id),
+      () => apiRemove("registrations", r.id)
+    );
+    reload();
+    toast("تم حذف الطلب");
   }
+
   function clearAll() {
     if (!confirm("سيتم حذف جميع الطلبات نهائيًا. متابعة؟")) return;
-    if (cloudOn()) { Cloud.admin("reg_clear", {}); toast("جارٍ الحذف…"); afterWrite(reload); }
-    else { Store.clearRegistrations(); reload(); toast("تم حذف جميع الطلبات"); }
+    persistLocal(
+      () => Store.clearRegistrations(),
+      () => apiWipe("registrations")
+    );
+    reload();
+    toast("تم حذف جميع الطلبات");
   }
-  function exportCsv() {
-    if (!requests.length) { toast("لا توجد طلبات للتصدير"); return; }
-    const head = ["التاريخ", "الاسم", "الجنس", "البريد", "الهاتف", "البرنامج", "ملاحظات", "المعلّم", "الحالة"];
-    const rows = requests.map((r) => [fmtDate(r.date), r.name, GLABEL[r.gender] || "", r.email, r.phone, r.program || "", (r.notes || "").replace(/\n/g, " "), r.supervisor || "", STATUS[r.status] || r.status]);
-    const csv = "\uFEFF" + [head, ...rows].map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "registrations-" + new Date().toISOString().slice(0, 10) + ".csv";
-    a.click();
-    URL.revokeObjectURL(a.href);
-  }
+
+  const report = buildRegistrationsReport(requests);
 
   return (
     <section className="admin-panel active">
-      <div className="admin-stats">
-        <div className="admin-stat"><b>{counts.total}</b><span>إجمالي الطلبات</span></div>
-        <div className="admin-stat"><b>{counts.new}</b><span>جديدة</span></div>
-        <div className="admin-stat"><b>{counts.contacted}</b><span>تم التواصل</span></div>
-        <div className="admin-stat"><b>{counts.done}</b><span>مكتملة</span></div>
+      <div className="admin-stats admin-stats--4">
+        <div className="admin-stat">
+          <span className="admin-stat__label">إجمالي الطلبات</span>
+          <b className="admin-stat__num">{requests.length}</b>
+        </div>
+        <div className="admin-stat admin-stat--new">
+          <span className="admin-stat__label">بانتظار الموافقة</span>
+          <b className="admin-stat__num">{pending.length}</b>
+        </div>
+        <div className="admin-stat admin-stat--done">
+          <span className="admin-stat__label">معتمدون</span>
+          <b className="admin-stat__num">{processed.filter((r) => isStudentApproved(r)).length}</b>
+        </div>
+        <div className="admin-stat admin-stat--contacted">
+          <span className="admin-stat__label">مرفوضون</span>
+          <b className="admin-stat__num">{processed.filter((r) => !isStudentApproved(r)).length}</b>
+        </div>
       </div>
+
       <div className="admin-card">
         <div className="admin-head-row">
           <div>
-            <h2>طلبات التسجيل</h2>
-            <p className="muted">الطلبات الواردة من نموذج التسجيل في الموقع. اضغط على الحالة لتغييرها.</p>
+            <h2>موافقات الطلاب</h2>
+            <p className="muted">عيّن معلّمًا ثم وافق ليُربط الطالب بحلقات معلّمه في الجدول ويظهر في لوحة المعلّم.</p>
           </div>
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-            <button className="btn btn--gold-outline btn--sm" onClick={exportCsv}>تصدير CSV</button>
+          <div className="admin-head-row__actions">
+            <ExportBar
+              title="تقرير طلبات التسجيل"
+              filename={report.filename}
+              headers={report.headers}
+              rows={report.rows}
+              stats={report.stats}
+              toast={toast}
+            />
             <button className="btn btn--danger btn--sm" onClick={clearAll}>حذف الكل</button>
           </div>
         </div>
+
+        {!pending.length ? (
+          <p className="schedule__empty" style={{ padding: "1.5rem 0" }}>لا توجد طلبات طلاب بانتظار الموافقة.</p>
+        ) : (
+          <div style={{ display: "grid", gap: 18 }}>
+            {pending.map((r) => {
+              const teacher = teacherOf(r);
+              const sessions = sessionsFor(r, teacher);
+              const options = supsFor(r.gender);
+              return (
+                <div key={r.id} className="admin-card" style={{ margin: 0, boxShadow: "none", border: "1px solid var(--line, rgba(0,0,0,.08))" }}>
+                  <div className="admin-head-row" style={{ marginBottom: 12 }}>
+                    <div>
+                      <h3 style={{ margin: 0, fontSize: "1.05rem", display: "flex", alignItems: "center", gap: 8 }}>
+                        {r.name}
+                        {onOpenStudent && (
+                          <ViewFileBtn title={`عرض ملف ${r.name}`} onClick={() => onOpenStudent(r.id)} />
+                        )}
+                      </h3>
+                      <p className="muted" style={{ margin: "4px 0 0" }}>
+                        {GLABEL[r.gender] || "—"}
+                        {r.program ? ` · ${r.program}` : ""}
+                        {r.email ? ` · ${r.email}` : ""}
+                        {r.phone ? ` · ${r.phone}` : ""}
+                        {r.date ? ` · ${fmtDate(r.date)}` : ""}
+                      </p>
+                      {r.notes ? <p className="muted" style={{ margin: "6px 0 0" }}>ملاحظات: {r.notes}</p> : null}
+                    </div>
+                  </div>
+                  <div className="admin-form" style={{ marginBottom: 8 }}>
+                    <div className="field">
+                      <label>المعلّم المعيّن (مطلوب للموافقة)</label>
+                      {canAssignTeacher ? (
+                        <select
+                          className="sup-select"
+                          value={teacher}
+                          onChange={(e) => setTeacherDraft(r, e.target.value)}
+                        >
+                          <option value="">— اختر معلّمًا —</option>
+                          {options.map((s) => (
+                            <option key={s.id || s.name} value={s.name}>
+                              {formatTeacherMetaLine(s) ? `${s.name} — ${formatTeacherMetaLine(s)}` : s.name}
+                            </option>
+                          ))}
+                          {teacher && !options.some((s) => s.name === teacher) && (
+                            <option value={teacher}>{teacher}</option>
+                          )}
+                        </select>
+                      ) : (
+                        <span>{teacher || "—"}</span>
+                      )}
+                    </div>
+                  </div>
+                  {teacher ? (
+                    <div style={{ margin: "8px 0 12px" }}>
+                      <p className="muted" style={{ marginBottom: 6 }}>
+                        {sessions.length
+                          ? `حصص الجدول التي سيُربط بها الطالب مع ${teacher}:`
+                          : `لا توجد حصص في الجدول حالياً لـ ${teacher} مع برنامج ${r.program || "الطالب"}. يمكنك الموافقة الآن ثم إضافة الحصص من جدول المواعيد.`}
+                      </p>
+                      {sessions.map((e) => (
+                        <div key={e.id || e.title + e.day + e.time} className="muted" style={{ fontSize: ".9rem" }}>
+                          {e.day} · {fmtTime(e.time)} · {e.title || TYPE_LABEL(e.type)} {e.program ? `· ${e.program}` : ""}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="muted" style={{ marginBottom: 12 }}>اختر معلّمًا لعرض الحصص المرتبطة به في الجدول.</p>
+                  )}
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <button type="button" className="btn btn--gold btn--sm" onClick={() => approve(r)}>موافقة وربط بالمعلّم</button>
+                    <button type="button" className="btn btn--gold-outline btn--sm" onClick={() => reject(r)}>رفض</button>
+                    <button type="button" className="btn btn--danger btn--sm" onClick={() => remove(r)}>حذف</button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      <div className="admin-card">
+        <h2>الطلبات المعالجة</h2>
+        <p className="muted">الطلاب المعتمدون يظهرون في ملفات الطلاب ولوحة معلّمهم.</p>
         <div className="admin-table-wrap">
-          <table className="admin-table">
+          <table className="admin-table admin-table--requests">
             <thead>
-              <tr><th>التاريخ</th><th>الاسم</th><th>الجنس</th><th>البريد</th><th>الهاتف</th><th>البرنامج</th><th>ملاحظات</th><th>المعلّم</th><th>الحالة</th><th></th></tr>
+              <tr>
+                <th>التاريخ</th>
+                <th>الاسم</th>
+                <th>الجنس</th>
+                <th>البرنامج</th>
+                <th>المعلّم</th>
+                <th>الحالة</th>
+                <th aria-label="إجراءات" />
+              </tr>
             </thead>
             <tbody>
-              {!requests.length ? (
-                <tr><td colSpan="10" className="schedule__empty">لا توجد طلبات حتى الآن.</td></tr>
+              {!processed.length ? (
+                <tr><td colSpan="7" className="schedule__empty">لا توجد طلبات معالجة بعد.</td></tr>
               ) : (
-                requests.map((r) => {
-                  const supNames = supsFor(r.gender).map((s) => s.name);
-                  return (
+                processed.map((r) => (
                   <tr key={r.id}>
-                    <td style={{ whiteSpace: "nowrap" }}>{fmtDate(r.date)}</td>
-                    <td><strong>{r.name}</strong></td>
-                    <td>{GLABEL[r.gender] || "—"}</td>
-                    <td>{r.email}</td>
-                    <td>{r.phone}</td>
-                    <td>{r.program || "—"}</td>
-                    <td>{r.notes || "—"}</td>
+                    <td className="admin-td--nowrap">{fmtDate(r.date)}</td>
                     <td>
-                      <select
-                        className="sup-select"
-                        value={r.supervisor || ""}
-                        onChange={(e) => onSupChange(r, e.target.value)}
-                        title={r.gender ? "تعيين معلّم للطالب (نفس الجنس)" : "تعيين معلّم للطالب"}
-                      >
-                        <option value="">— بدون معلّم —</option>
-                        {supsFor(r.gender).map((s) => (
-                          <option key={s.name} value={s.name}>{s.role ? `${s.name} — ${s.role}` : s.name}</option>
-                        ))}
-                        {r.supervisor && !supNames.includes(r.supervisor) && (
-                          <option value={r.supervisor}>{r.supervisor}</option>
-                        )}
-                        <option value="__other__">أخرى…</option>
-                      </select>
+                      <NameWithView
+                        name={r.name}
+                        title={`عرض ملف ${r.name}`}
+                        onView={onOpenStudent ? () => onOpenStudent(r.id) : undefined}
+                      />
                     </td>
-                    <td><span className={"status-pill status-" + r.status} style={{ cursor: "pointer" }} onClick={() => cycleStatus(r)}>{STATUS[r.status] || r.status}</span></td>
+                    <td>{GLABEL[r.gender] || "—"}</td>
+                    <td>{r.program || "—"}</td>
+                    <td>
+                      <NameWithView
+                        name={r.supervisor || "—"}
+                        title={r.supervisor ? `عرض ملف المعلّم ${r.supervisor}` : ""}
+                        onView={r.supervisor && onOpenTeacher ? () => onOpenTeacher(r.supervisor) : undefined}
+                      />
+                    </td>
+                    <td>
+                      <span className={"status-pill " + studentStatusClass(r)}>
+                        {studentStatusLabel(r)}
+                      </span>
+                    </td>
                     <td><button className="icon-btn" title="حذف" onClick={() => remove(r)}>✕</button></td>
                   </tr>
-                  );
-                })
+                ))
               )}
             </tbody>
           </table>
@@ -535,39 +1409,147 @@ function RequestsPanel({ requests, supervisors, reload, toast }) {
 }
 
 /* ===================== SCHEDULE ===================== */
-function SchedulePanel({ schedule, reload, toast }) {
-  const empty = { day: Store.DAYS[0], time: "", type: "recite", program: "", title: "", teacher: "", gender: "" };
+function SchedulePanel({ schedule, reload, toast, supervisors = [] }) {
+  const empty = () => ({
+    day: Store.DAYS[0],
+    time: "",
+    type: "recite",
+    program: "",
+    title: "",
+    teacher: "",
+    gender: "",
+    weekStart: defaultWeekStart(),
+  });
   const [form, setForm] = useState(empty);
+  const [editId, setEditId] = useState("");
+  const [weekStart, setWeekStart] = useState(() => defaultWeekStart());
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   const GLABEL = { male: "ذكور", female: "إناث" };
 
-  function add(e) {
+  const weekSchedule = useMemo(
+    () => filterScheduleByWeek(schedule, weekStart)
+      .slice()
+      .sort((a, b) => (Store.DAYS.indexOf(a.day) - Store.DAYS.indexOf(b.day)) || String(a.time).localeCompare(String(b.time))),
+    [schedule, weekStart]
+  );
+
+  function syncLiveApi(liveEntry) {
+    const payload = Store.livePayloadForApi(liveEntry);
+    if (!payload) return Promise.resolve(null);
+    return apiSave("live", payload);
+  }
+
+  function submit(e) {
     e.preventDefault();
-    const entry = { ...form, title: form.title.trim(), teacher: form.teacher.trim() };
-    if (cloudOn()) { entry.id = "s" + Date.now(); Cloud.admin("sched_add", { data: entry }); toast("جارٍ الإضافة…"); afterWrite(reload); }
-    else { Store.addSchedule(entry); reload(); toast("تمت إضافة الموعد"); }
-    setForm(empty);
+    const entry = {
+      ...form,
+      title: form.title.trim(),
+      teacher: form.teacher.trim(),
+      weekStart: form.weekStart || weekStart || defaultWeekStart(),
+    };
+    if (editId) {
+      persistLocal(
+        () => Store.updateSchedule(editId, entry),
+        async () => {
+          await apiPatch("schedule", editId, entry);
+          const hit = Store.getSchedule().find((r) => r.id === editId);
+          await syncLiveApi(hit ? Store.syncLiveFromSchedule(hit) : null);
+        }
+      );
+      toast("تم تحديث الموعد لهذا الأسبوع");
+      setEditId("");
+    } else {
+      persistLocal(
+        () => Store.addSchedule(entry),
+        async () => {
+          await apiAdd("schedule", entry);
+          const liveEntry = Store.getLiveSessions().find(
+            (l) => l.scheduleId === entry.id || l.id === "live_" + entry.id
+          );
+          await syncLiveApi(liveEntry || Store.syncLiveFromSchedule(entry));
+        }
+      );
+      toast("تمت إضافة الموعد لهذا الأسبوع");
+    }
+    setWeekStart(entry.weekStart);
+    reload();
+    setForm(empty());
+  }
+  function startEdit(row) {
+    setEditId(row.id);
+    const ws = normalizeWeekStart(row) || weekStart || defaultWeekStart();
+    setWeekStart(ws);
+    setForm({
+      day: row.day || Store.DAYS[0],
+      time: row.time || "",
+      type: row.type || "recite",
+      program: row.program || "",
+      title: row.title || "",
+      teacher: row.teacher || "",
+      gender: row.gender || "",
+      weekStart: ws,
+    });
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
   function remove(id) {
-    if (cloudOn()) { Cloud.admin("sched_remove", { id }); toast("جارٍ الحذف…"); afterWrite(reload); }
-    else { Store.removeSchedule(id); reload(); toast("تم حذف الموعد"); }
+    const liveId = "live_" + id;
+    persistLocal(
+      () => Store.removeSchedule(id),
+      async () => {
+        await apiRemove("schedule", id);
+        await apiRemove("live", liveId);
+      }
+    );
+    reload();
+    toast("تم حذف الموعد");
+    if (editId === id) { setEditId(""); setForm(empty()); }
   }
   function reset() {
-    if (!confirm("استعادة الجدول الافتراضي؟")) return;
-    if (cloudOn()) { Cloud.admin("sched_set", { data: Store.getDefaultSchedule() }); toast("جارٍ الاستعادة…"); afterWrite(reload); }
-    else { Store.resetSchedule(); reload(); toast("تم استعادة الجدول الافتراضي"); }
+    if (!confirm("حذف كل مواعيد الجدول؟")) return;
+    const rows = schedule || [];
+    const liveIds = rows.map((e) => "live_" + e.id);
+    const scheduleIds = new Set(rows.map((e) => e.id));
+    persistLocal(
+      () => {
+        Store.saveSchedule([]);
+        Store.saveLiveSessions(Store.getLiveSessions().filter((l) => {
+          if (l.scheduleId && scheduleIds.has(l.scheduleId)) return false;
+          if (l.id && liveIds.indexOf(l.id) >= 0) return false;
+          return true;
+        }));
+      },
+      async () => {
+        await apiWipe("schedule");
+        await Promise.all(liveIds.map((lid) => apiRemove("live", lid).catch(() => null)));
+      }
+    );
+    reload();
+    toast("تم مسح الجدول");
   }
 
   return (
     <section className="admin-panel active">
       <div className="admin-card">
-        <h2>إضافة موعد جديد</h2>
-        <p className="muted">أضف مواعيد التسميع والدروس لتظهر في جدول الموقع وفي قسم «التعلّم عن بُعد»، وتُضاف تلقائيًا لطلاب المعلّم.</p>
-        <form className="admin-form" onSubmit={add}>
+        <h2>{editId ? "تعديل موعد" : "إضافة موعد جديد"}</h2>
+        <p className="muted">كل موعد يُربَط بأسبوع محدّد من سنة 2026 حتى لا تتداخل الجداول بين الأسابيع.</p>
+        <form className="admin-form" onSubmit={submit}>
+          <div className="field field--full">
+            <label>أسبوع الموعد</label>
+            <WeekNav
+              value={form.weekStart || weekStart}
+              onChange={(w) => {
+                setWeekStart(w);
+                setForm((f) => ({ ...f, weekStart: w }));
+              }}
+            />
+          </div>
           <div className="field">
             <label htmlFor="sDay">اليوم</label>
             <select id="sDay" value={form.day} onChange={set("day")} required>
-              {Store.DAYS.map((d) => <option key={d} value={d}>{d}</option>)}
+              {Store.DAYS.map((d) => {
+                const ymd = dateOfDayInWeek(form.weekStart || weekStart, d);
+                return <option key={d} value={d}>{d}{ymd ? ` · ${formatYmdShort(ymd)}` : ""}</option>;
+              })}
             </select>
           </div>
           <div className="field">
@@ -604,35 +1586,70 @@ function SchedulePanel({ schedule, reload, toast }) {
           </div>
           <div className="field field--full">
             <label htmlFor="sTeacher">المعلّم</label>
-            <input type="text" id="sTeacher" placeholder="اسم المعلّم" value={form.teacher} onChange={set("teacher")} />
+            <select id="sTeacher" value={form.teacher} onChange={set("teacher")}>
+              <option value="">— اختر أو اكتب لاحقًا —</option>
+              {supervisors.map((s) => <option key={s.id || s.name} value={s.name}>{s.name}{s.role ? ` — ${s.role}` : ""}</option>)}
+              {form.teacher && !supervisors.some((s) => s.name === form.teacher) && (
+                <option value={form.teacher}>{form.teacher}</option>
+              )}
+            </select>
+            <input type="text" style={{ marginTop: 8 }} placeholder="أو اكتب اسم المعلّم يدويًا" value={form.teacher} onChange={set("teacher")} />
           </div>
-          <button type="submit" className="btn btn--gold btn--sm">إضافة الموعد</button>
+          <button type="submit" className="btn btn--gold btn--sm">{editId ? "حفظ التعديل" : "إضافة الموعد"}</button>
+          {editId && (
+            <button type="button" className="btn btn--gold-outline btn--sm" onClick={() => { setEditId(""); setForm(empty()); }}>إلغاء</button>
+          )}
         </form>
       </div>
       <div className="admin-card">
         <div className="admin-head-row">
-          <div><h2>المواعيد الحالية</h2><p className="muted">قائمة بكل المواعيد المعروضة في الموقع.</p></div>
-          <button className="btn btn--gold-outline btn--sm" onClick={reset}>استعادة الافتراضي</button>
+          <div>
+            <h2>مواعيد الأسبوع</h2>
+            <p className="muted">{formatWeekLabel(weekStart)} — المواعيد بلا أسبوع تظهر في كل الأسابيع (قديمة).</p>
+          </div>
+          <div className="admin-head-row__actions">
+            {(() => {
+              const report = buildScheduleReport(weekSchedule, []);
+              return (
+                <ExportBar
+                  title="تقرير جدول المواعيد"
+                  filename={report.filename}
+                  headers={report.headers}
+                  rows={report.rows}
+                  stats={report.stats}
+                  toast={toast}
+                />
+              );
+            })()}
+            <button className="btn btn--gold-outline btn--sm" onClick={reset}>مسح الجدول</button>
+          </div>
         </div>
-        <div className="admin-table-wrap">
+        <WeekNav value={weekStart} onChange={(w) => { setWeekStart(w); setForm((f) => ({ ...f, weekStart: w })); }} />
+        <div className="admin-table-wrap" style={{ marginTop: 14 }}>
           <table className="admin-table">
-            <thead><tr><th>اليوم</th><th>الوقت</th><th>العنوان</th><th>النوع</th><th>البرنامج</th><th>مخصّص لـ</th><th>المعلّم</th><th></th></tr></thead>
+            <thead><tr><th>اليوم / التاريخ</th><th>الوقت</th><th>العنوان</th><th>النوع</th><th>البرنامج</th><th>مخصّص لـ</th><th>المعلّم</th><th></th></tr></thead>
             <tbody>
-              {!schedule.length ? (
-                <tr><td colSpan="8" className="schedule__empty">لا توجد مواعيد.</td></tr>
+              {!weekSchedule.length ? (
+                <tr><td colSpan="8" className="schedule__empty">لا توجد مواعيد في هذا الأسبوع.</td></tr>
               ) : (
-                schedule.map((e) => (
+                weekSchedule.map((e) => {
+                  const ymd = dateOfDayInWeek(normalizeWeekStart(e) || weekStart, e.day);
+                  return (
                   <tr key={e.id}>
-                    <td>{e.day}</td>
+                    <td>{e.day}{ymd ? ` · ${formatYmdShort(ymd)}` : ""}{!normalizeWeekStart(e) ? " · أسبوعي" : ""}</td>
                     <td>{e.time}</td>
                     <td>{e.title}</td>
                     <td><span className={"sched-type sched-type--" + (["recite", "lesson", "exam", "memorize"].indexOf(e.type) >= 0 ? e.type : "recite")}>{(Store.TYPES && Store.TYPES[e.type]) || "تسميع"}</span></td>
                     <td>{e.program || "عام"}</td>
                     <td>{GLABEL[e.gender] || "الجميع"}</td>
                     <td>{e.teacher || "—"}</td>
-                    <td><button className="icon-btn" title="حذف" onClick={() => remove(e.id)}>✕</button></td>
+                    <td style={{ whiteSpace: "nowrap" }}>
+                      <button type="button" className="btn btn--gold-outline btn--sm" onClick={() => startEdit(e)}>تعديل</button>{" "}
+                      <button className="icon-btn" title="حذف" onClick={() => remove(e.id)}>✕</button>
+                    </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -646,41 +1663,85 @@ function SchedulePanel({ schedule, reload, toast }) {
 function ManagementPanel({ management, reload, toast }) {
   const empty = { name: "", role: "", phone: "" };
   const [form, setForm] = useState(empty);
+  const [editId, setEditId] = useState("");
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
-  function add(e) {
+  function submit(e) {
     e.preventDefault();
     const entry = { name: form.name.trim(), role: form.role.trim(), phone: form.phone.trim() };
-    if (cloudOn()) { entry.id = "m" + Date.now(); Cloud.admin("mgmt_add", { data: entry }); toast("جارٍ الإضافة…"); afterWrite(reload); }
-    else { Store.addManagement(entry); reload(); toast("تمت إضافة العضو"); }
+    if (editId) {
+      persistLocal(
+        () => Store.updateManagement(editId, entry),
+        () => apiPatch("management", editId, entry)
+      );
+      toast("تم تحديث العضو");
+      setEditId("");
+    } else {
+      persistLocal(
+        () => Store.addManagement(entry),
+        () => apiAdd("management", entry)
+      );
+      toast("تمت إضافة العضو");
+    }
+    reload();
     setForm(empty);
   }
+  function startEdit(m) {
+    setEditId(m.id);
+    setForm({ name: m.name || "", role: m.role || "", phone: m.phone || "" });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
   function remove(id) {
-    if (cloudOn()) { Cloud.admin("mgmt_remove", { id }); toast("جارٍ الحذف…"); afterWrite(reload); }
-    else { Store.removeManagement(id); reload(); toast("تم حذف العضو"); }
+    persistLocal(
+      () => Store.removeManagement(id),
+      () => apiRemove("management", id)
+    );
+    reload();
+    toast("تم حذف العضو");
+    if (editId === id) { setEditId(""); setForm(empty); }
   }
   function reset() {
-    if (!confirm("استعادة قائمة الإدارة الافتراضية؟")) return;
-    if (cloudOn()) { Cloud.admin("mgmt_set", { data: Store.getDefaultManagement() }); toast("جارٍ الاستعادة…"); afterWrite(reload); }
-    else { Store.resetManagement(); reload(); toast("تم استعادة القائمة الافتراضية"); }
+    if (!confirm("حذف كل أعضاء الإدارة؟")) return;
+    persistLocal(
+      () => Store.saveManagement([]),
+      () => apiWipe("management")
+    );
+    reload();
+    toast("تم مسح قائمة الإدارة");
   }
 
   return (
     <section className="admin-panel active">
       <div className="admin-card">
-        <h2>إضافة عضو إدارة</h2>
+        <h2>{editId ? "تعديل عضو إدارة" : "إضافة عضو إدارة"}</h2>
         <p className="muted">يظهر هؤلاء في قسم «إدارة المقرأة» في الصفحة الرئيسية.</p>
-        <form className="admin-form" onSubmit={add}>
+        <form className="admin-form" onSubmit={submit}>
           <div className="field"><label htmlFor="mName">الاسم</label><input type="text" id="mName" placeholder="اسم العضو" value={form.name} onChange={set("name")} required /></div>
           <div className="field"><label htmlFor="mRole">المنصب</label><input type="text" id="mRole" placeholder="مثال: المدير العام" value={form.role} onChange={set("role")} required /></div>
           <div className="field"><label htmlFor="mPhone">هاتف (اختياري)</label><input type="text" id="mPhone" placeholder="+966 ..." value={form.phone} onChange={set("phone")} /></div>
-          <button type="submit" className="btn btn--gold btn--sm">إضافة العضو</button>
+          <button type="submit" className="btn btn--gold btn--sm">{editId ? "حفظ التعديل" : "إضافة العضو"}</button>
+          {editId && <button type="button" className="btn btn--gold-outline btn--sm" onClick={() => { setEditId(""); setForm(empty); }}>إلغاء</button>}
         </form>
       </div>
       <div className="admin-card">
         <div className="admin-head-row">
-          <div><h2>أعضاء الإدارة</h2><p className="muted">القائمة الظاهرة للزوّار في الموقع.</p></div>
-          <button className="btn btn--gold-outline btn--sm" onClick={reset}>استعادة الافتراضي</button>
+          <div><h2>أعضاء الإدارة</h2><p className="muted">عدّل أي عضو أو احذفه من القائمة.</p></div>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+            {(() => {
+              const report = buildManagementReport(management);
+              return (
+                <ExportBar
+                  title="تقرير أعضاء الإدارة"
+                  filename={report.filename}
+                  headers={report.headers}
+                  rows={report.rows}
+                  stats={report.stats}
+                  toast={toast}
+                />
+              );
+            })()}
+            <button className="btn btn--gold-outline btn--sm" onClick={reset}>مسح القائمة</button>
+          </div>
         </div>
         <div className="admin-table-wrap">
           <table className="admin-table">
@@ -694,7 +1755,10 @@ function ManagementPanel({ management, reload, toast }) {
                     <td><strong>{m.name}</strong></td>
                     <td>{m.role}</td>
                     <td>{m.phone || "—"}</td>
-                    <td><button className="icon-btn" title="حذف" onClick={() => remove(m.id)}>✕</button></td>
+                    <td style={{ whiteSpace: "nowrap" }}>
+                      <button type="button" className="btn btn--gold-outline btn--sm" onClick={() => startEdit(m)}>تعديل</button>{" "}
+                      <button className="icon-btn" title="حذف" onClick={() => remove(m.id)}>✕</button>
+                    </td>
                   </tr>
                 ))
               )}
@@ -707,18 +1771,21 @@ function ManagementPanel({ management, reload, toast }) {
 }
 
 /* ===================== TEACHERS (SUPERVISORS LIST) ===================== */
-function SupervisorsPanel({ supervisors, reload, toast }) {
-  const empty = { name: "", phone: "", gender: "male", role: "" };
+function SupervisorsPanel({ supervisors, students = [], reload, toast, canChangePassword = false, focusId = "", onOpenStudent }) {
+  const emptyForm = { name: "", phone: "", email: "", gender: "male", password: "", ...emptyTeacherMeta() };
   const GLABEL = { male: "ذكر", female: "أنثى" };
-  const [form, setForm] = useState(empty);
+  const [form, setForm] = useState(emptyForm);
   const [avV, setAvV] = useState(0);
+  const [selId, setSelId] = useState("");
+  const [editForm, setEditForm] = useState({ name: "", phone: "", email: "", gender: "male", password: "", ...emptyTeacherMeta() });
+  const scrolledFor = useRef("");
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const roleOptions = (gender) => Store.getTeacherRoles(gender);
+  const selected = (supervisors || []).find((s) => s.id === selId) || null;
 
   function onGenderChange(e) {
     const gender = e.target.value;
     setForm((f) => {
-      const roles = roleOptions(gender);
+      const roles = Store.getTeacherRoles(gender);
       return { ...f, gender, role: roles.includes(f.role) ? f.role : "" };
     });
   }
@@ -732,91 +1799,263 @@ function SupervisorsPanel({ supervisors, reload, toast }) {
     reader.readAsDataURL(file);
   }
 
-  function add(e) {
+  async function add(e) {
     e.preventDefault();
+    const err = validateTeacherMeta(form, { requireAll: true });
+    if (err) { toast(err); return; }
+    if (!form.password || String(form.password).length < 6) {
+      toast("أدخل كلمة مرور للمعلّم (6 أحرف على الأقل)");
+      return;
+    }
     const entry = {
       name: form.name.trim(),
       phone: form.phone.trim(),
+      email: (form.email || "").trim(),
       gender: form.gender || "male",
-      role: form.role || "",
+      password: form.password,
+      status: "approved",
+      createdAt: new Date().toISOString(),
+      ...metaToPatch(form),
     };
     if (!entry.name) return;
-    if (!entry.role) { toast("اختر دور/مهمة المعلّم"); return; }
-    if (cloudOn()) { entry.id = "sup" + Date.now(); Cloud.admin("sup_add", { data: entry }); toast("جارٍ الإضافة…"); afterWrite(reload); }
-    else { Store.addSupervisor(entry); reload(); toast("تمت إضافة المعلّم"); }
-    setForm(empty);
+    const conflict = await checkContactConflictMessage(entry.email, entry.phone);
+    if (conflict) { toast(conflict); return; }
+    persistLocal(
+      () => Store.addSupervisor(entry),
+      () => apiAdd("supervisors", entry)
+    );
+    apiSave("supervisors", entry);
+    reload();
+    toast("تمت إضافة المعلّم");
+    setForm(emptyForm);
   }
-  function updateRole(id, role) {
-    if (cloudOn()) { toast("التعديل محلي فقط حاليًا"); return; }
-    Store.updateSupervisor(id, { role }); reload(); toast("تم تحديث الدور");
+
+  function startEdit(m) {
+    setSelId(m.id);
+    setEditForm({
+      name: m.name || "",
+      phone: m.phone || "",
+      email: m.email || "",
+      gender: m.gender || "male",
+      password: "",
+      ...metaFromSupervisor(m),
+    });
+    setTimeout(() => {
+      try { document.getElementById("teacher-file")?.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (_) { /* ignore */ }
+    }, 40);
   }
+
+  useEffect(() => {
+    if (!focusId) return;
+    const hit = (supervisors || []).find((s) => s.id === focusId);
+    if (!hit) return;
+    if (scrolledFor.current === focusId) {
+      setSelId(focusId);
+      return;
+    }
+    scrolledFor.current = focusId;
+    startEdit(hit);
+  }, [focusId, supervisors]);
+
+  function fact(label, value) {
+    return (
+      <div className="tch-facts__item">
+        <span>{label}</span>
+        <b>{value || "—"}</b>
+      </div>
+    );
+  }
+
+  async function saveEdit(m) {
+    const err = validateTeacherMeta(editForm, { requireAll: true });
+    if (err) { toast(err); return; }
+    if (!editForm.name.trim()) { toast("الاسم مطلوب"); return; }
+    if (canChangePassword && editForm.password && String(editForm.password).length < 6) {
+      toast("كلمة المرور الجديدة قصيرة جدًا (6 أحرف على الأقل)");
+      return;
+    }
+    const patch = {
+      name: editForm.name.trim(),
+      phone: editForm.phone.trim(),
+      email: editForm.email.trim(),
+      gender: editForm.gender || "male",
+      ...metaToPatch(editForm),
+    };
+    if (canChangePassword && editForm.password) patch.password = editForm.password;
+    const conflict = await checkContactConflictMessage(patch.email, patch.phone, { excludeId: m.id });
+    if (conflict) { toast(conflict); return; }
+    persistLocal(
+      () => Store.updateSupervisor(m.id, patch),
+      () => apiPatch("supervisors", m.id, patch)
+    );
+    try {
+      await syncSupervisorRemote(m.id, patch, { ...m, ...patch });
+    } catch (e) {
+      toast((e && e.message) ? String(e.message) : "تعذّر حفظ التعديل على الخادم");
+      return;
+    }
+    setSelId(m.id);
+    setEditForm({
+      name: patch.name,
+      phone: patch.phone,
+      email: patch.email,
+      gender: patch.gender,
+      password: "",
+      ...metaFromSupervisor({ ...m, ...patch }),
+    });
+    reload();
+    toast("تم تحديث بيانات المعلّم");
+  }
+
   function remove(id) {
-    if (cloudOn()) { Cloud.admin("sup_remove", { id }); toast("جارٍ الحذف…"); afterWrite(reload); }
-    else { Store.removeSupervisor(id); reload(); toast("تم حذف المعلّم"); }
+    persistLocal(
+      () => Store.removeSupervisor(id),
+      () => apiRemove("supervisors", id)
+    );
+    apiRemove("supervisors", id);
+    if (selId === id) setSelId("");
+    reload();
+    toast("تم حذف المعلّم");
+  }
+  function toggleTeacherActive(m) {
+    const next = m.active === false;
+    persistLocal(
+      () => Store.updateSupervisor(m.id, { active: next }),
+      () => apiPatch("supervisors", m.id, { active: next })
+    );
+    reload();
+    toast(next
+      ? "تم تفعيل حساب المعلّم — يمكنه الدخول وتعيين الطلاب"
+      : "تم تجميد حساب المعلّم — لن يتمكن من الدخول");
   }
   function reset() {
-    if (!confirm("استعادة قائمة المعلّمين الافتراضية؟")) return;
-    if (cloudOn()) { Cloud.admin("sup_set", { data: Store.getDefaultSupervisors() }); toast("جارٍ الاستعادة…"); afterWrite(reload); }
-    else { Store.resetSupervisors(); reload(); toast("تم استعادة القائمة الافتراضية"); }
+    if (!confirm("حذف كل المعلّمين؟")) return;
+    persistLocal(
+      () => Store.saveSupervisors([]),
+      () => apiWipe("supervisors")
+    );
+    reload();
+    toast("تم مسح قائمة المعلّمين");
   }
 
   return (
     <section className="admin-panel active">
       <div className="admin-card">
         <h2>إضافة معلّم</h2>
-        <p className="muted">يختار مدير المقرأة من هذه القائمة معلّم كل طالب، ويظهر الاسم والدور في ملف الطالب.</p>
-        <form className="admin-form" onSubmit={add}>
-          <div className="field"><label htmlFor="supName">اسم المعلّم/ة</label><input type="text" id="supName" placeholder="اسم المعلّم/ة" value={form.name} onChange={set("name")} required /></div>
-          <div className="field"><label htmlFor="supGender">الجنس</label>
-            <select id="supGender" value={form.gender} onChange={onGenderChange}>
-              <option value="male">ذكر</option>
-              <option value="female">أنثى</option>
-            </select>
+        <p className="muted">أضف معلّمًا معتمدًا مع التخصص والدرجة والبرامج. طلبات التسجيل الذاتي تظهر في «موافقات المعلّمين».</p>
+        <form onSubmit={add}>
+          <div className="admin-form">
+            <div className="field"><label htmlFor="supName">اسم المعلّم/ة</label><input type="text" id="supName" placeholder="اسم المعلّم/ة" value={form.name} onChange={set("name")} required /></div>
+            <div className="field"><label htmlFor="supGender">الجنس</label>
+              <select id="supGender" value={form.gender} onChange={onGenderChange}>
+                <option value="male">ذكر</option>
+                <option value="female">أنثى</option>
+              </select>
+            </div>
+            <div className="field"><label htmlFor="supPhone">هاتف / وسيلة تواصل (اختياري)</label><input type="text" id="supPhone" placeholder="+966 ..." value={form.phone} onChange={set("phone")} /></div>
+            <div className="field"><label htmlFor="supEmail">البريد (اختياري)</label><input type="email" id="supEmail" placeholder="teacher@mail.com" value={form.email || ""} onChange={set("email")} /></div>
+            <div className="field"><label htmlFor="supPass">كلمة المرور للدخول</label><input type="password" id="supPass" placeholder="6 أحرف على الأقل" value={form.password || ""} onChange={set("password")} required autoComplete="new-password" /></div>
           </div>
-          <div className="field"><label htmlFor="supRole">الدور / المهمة</label>
-            <select id="supRole" value={form.role} onChange={set("role")} required>
-              <option value="">— اختر الدور —</option>
-              {roleOptions(form.gender).map((r) => <option key={r} value={r}>{r}</option>)}
-            </select>
-          </div>
-          <div className="field"><label htmlFor="supPhone">هاتف / وسيلة تواصل (اختياري)</label><input type="text" id="supPhone" placeholder="+966 ..." value={form.phone} onChange={set("phone")} /></div>
-          <button type="submit" className="btn btn--gold btn--sm">إضافة المعلّم</button>
+          <TeacherMetaFields
+            meta={form}
+            onChange={(m) => setForm((f) => ({ ...f, ...m }))}
+            gender={form.gender}
+            idPrefix="sup-new"
+          />
+          <button type="submit" className="btn btn--gold btn--sm" style={{ marginTop: 12 }}>إضافة المعلّم</button>
         </form>
       </div>
       <div className="admin-card">
         <div className="admin-head-row">
-          <div><h2>قائمة المعلّمين</h2><p className="muted">المعلّمون المتاحون لتعيينهم للطلاب.</p></div>
-          <button className="btn btn--gold-outline btn--sm" onClick={reset}>استعادة الافتراضي</button>
+          <div><h2>قائمة المعلّمين</h2><p className="muted">اختر معلّمًا لفتح ملفه الكامل: البيانات، التخصص، البرامج، والطلاب المعيّنون.</p></div>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
+            {(() => {
+              const report = buildSupervisorsRosterReport(supervisors);
+              return (
+                <ExportBar
+                  title="تقرير قائمة المعلّمين"
+                  filename={report.filename}
+                  headers={report.headers}
+                  rows={report.rows}
+                  stats={report.stats}
+                  toast={toast}
+                />
+              );
+            })()}
+            <div className="field" style={{ minWidth: 240, margin: 0 }}>
+              <label htmlFor="tchSel">المعلّم</label>
+              <select
+                id="tchSel"
+                value={selId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  const hit = (supervisors || []).find((s) => s.id === id);
+                  if (hit) startEdit(hit);
+                  else setSelId("");
+                }}
+              >
+                <option value="">— اختر معلّمًا —</option>
+                {(supervisors || []).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}{s.role ? ` — ${s.role}` : ""}
+                    {s.active === false ? " (مجمّد)" : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button className="btn btn--gold-outline btn--sm" onClick={reset}>مسح القائمة</button>
+          </div>
         </div>
         <div className="admin-table-wrap">
-          <table className="admin-table" data-rev={avV}>
-            <thead><tr><th>الصورة</th><th>الاسم</th><th>الدور</th><th>الجنس</th><th>الهاتف</th><th></th></tr></thead>
+          <table className="admin-table admin-table--teachers" data-rev={avV}>
+            <thead>
+              <tr>
+                <th>الصورة</th>
+                <th>الاسم</th>
+                <th>الدور</th>
+                <th>التخصص</th>
+                <th>الحالة</th>
+                <th></th>
+              </tr>
+            </thead>
             <tbody>
               {!supervisors.length ? (
                 <tr><td colSpan="6" className="schedule__empty">لا يوجد معلّمون.</td></tr>
               ) : (
                 supervisors.map((m) => {
                   const av = Store.getAvatar(m.id);
-                  const roles = roleOptions(m.gender || "male");
+                  const programs = teacherProgramList(m);
+                  const open = selId === m.id;
                   return (
-                    <tr key={m.id}>
+                    <tr key={m.id} className={open ? "is-selected" : ""}>
                       <td>
                         <div className="avatar-cell">
                           {av ? <img className="avatar-cell__img" src={av} alt={m.name} /> : <span className="avatar-cell__img" style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", background: "var(--panel)" }}>{(m.name || "؟").charAt(0)}</span>}
-                          <label>📷 صورة<input type="file" accept="image/*" hidden onChange={(e) => onAvatar(m.id, e)} /></label>
                         </div>
                       </td>
-                      <td><strong>{m.name}</strong></td>
                       <td>
-                        <select className="sup-select" value={m.role || ""} onChange={(e) => updateRole(m.id, e.target.value)}>
-                          <option value="">— بدون —</option>
-                          {roles.map((r) => <option key={r} value={r}>{r}</option>)}
-                          {m.role && !roles.includes(m.role) && <option value={m.role}>{m.role}</option>}
-                        </select>
+                        <NameWithView
+                          name={m.name}
+                          title={`عرض ملف ${m.name}`}
+                          onView={() => startEdit(m)}
+                          open={open}
+                        />
                       </td>
-                      <td>{GLABEL[m.gender] || "—"}</td>
-                      <td>{m.phone || "—"}</td>
-                      <td><button className="icon-btn" title="حذف" onClick={() => remove(m.id)}>✕</button></td>
+                      <td className="tch-td-clip">{m.role || "—"}</td>
+                      <td className="tch-td-clip">{m.specialty || "—"}</td>
+                      <td>
+                        <span className={"status-pill " + (m.active === false ? "status-new" : "status-done")}>
+                          {m.active === false ? "مجمّد" : "مفعّل"}
+                        </span>
+                        {programs.length ? (
+                          <div className="muted" style={{ fontSize: ".75rem", marginTop: 4 }}>{programs.length} برنامج</div>
+                        ) : null}
+                      </td>
+                      <td style={{ whiteSpace: "nowrap" }}>
+                        <ViewFileBtn title={open ? "الملف مفتوح" : `عرض ملف ${m.name}`} onClick={() => startEdit(m)} open={open} />
+                        {" "}
+                        <button className="icon-btn" title="حذف" onClick={() => remove(m.id)}>✕</button>
+                      </td>
                     </tr>
                   );
                 })
@@ -825,6 +2064,130 @@ function SupervisorsPanel({ supervisors, reload, toast }) {
           </table>
         </div>
       </div>
+
+      {!selected ? (
+        <div className="admin-card"><p className="schedule__empty">لا يوجد معلّم محدد. اختر معلّمًا من القائمة بالأعلى لعرض ملفه كاملًا.</p></div>
+      ) : (
+        <>
+          <div className="admin-card" id="teacher-file">
+            <div className="stu-head">
+              <div className="stu-avatar">
+                {Store.getAvatar(selected.id) ? <img src={Store.getAvatar(selected.id)} alt={selected.name} /> : <span>{(selected.name || "؟").trim().charAt(0)}</span>}
+                <label className="stu-avatar__edit" title="تغيير الصورة">
+                  📷<input type="file" accept="image/*" hidden onChange={(e) => onAvatar(selected.id, e)} />
+                </label>
+              </div>
+              <div className="stu-head__info">
+                <h2>
+                  {selected.name}{" "}
+                  <span className={"status-pill " + (isAccountActive(selected) ? "status-done" : "status-new")}>
+                    {accountActiveLabel(selected)}
+                  </span>
+                </h2>
+                <p className="muted">{formatTeacherMetaLine(selected) || "لم يُحدَّد الدور والتخصص بعد"}</p>
+                <p className="muted">
+                  {GLABEL[selected.gender] || "—"}
+                  {selected.phone ? ` · ${selected.phone}` : ""}
+                  {selected.email ? ` · ${selected.email}` : ""}
+                </p>
+              </div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-start" }}>
+                <button
+                  type="button"
+                  className={"btn btn--sm " + (selected.active === false ? "btn--gold" : "btn--danger")}
+                  onClick={() => toggleTeacherActive(selected)}
+                >
+                  {selected.active === false ? "تفعيل الحساب" : "تجميد الحساب"}
+                </button>
+              </div>
+            </div>
+
+            <h3 className="stu-file__h">بيانات الملف</h3>
+            <div className="tch-facts">
+              {fact("الدور / المهمة", selected.role)}
+              {fact("التخصص", selected.specialty)}
+              {fact("الدرجة", selected.rank)}
+              {fact("الجنس", GLABEL[selected.gender])}
+              {fact("الهاتف", selected.phone)}
+              {fact("البريد الإلكتروني", selected.email)}
+              {fact("حد الطلاب", teacherMaxStudentsLabel(selected) || "بدون حد")}
+              {fact("تاريخ التسجيل", selected.createdAt ? fmtDate(selected.createdAt) : "")}
+              {fact("حالة الاعتماد", selected.status === "pending" ? "بانتظار الموافقة" : selected.status === "rejected" ? "مرفوض" : "معتمد")}
+              {fact("عدد الطلاب المعيّنين", String((students || []).filter((r) => String(r.supervisor || "").trim() === String(selected.name || "").trim()).length))}
+            </div>
+
+            <h3 className="stu-file__h">البرامج المسموح بتدريسها</h3>
+            {teacherProgramList(selected).length ? (
+              <div className="tch-chips">
+                {teacherProgramList(selected).map((p) => <span key={p} className="tch-chip">{p}</span>)}
+              </div>
+            ) : (
+              <p className="muted">لم تُحدَّد برامج بعد.</p>
+            )}
+
+            {selected.notes ? (
+              <>
+                <h3 className="stu-file__h">ملاحظات إدارية</h3>
+                <p style={{ margin: 0, lineHeight: 1.9 }}>{selected.notes}</p>
+              </>
+            ) : null}
+
+            <h3 className="stu-file__h">الطلاب المعيّنون</h3>
+            {(() => {
+              const mine = (students || []).filter((r) => String(r.supervisor || "").trim() === String(selected.name || "").trim());
+              if (!mine.length) return <p className="muted">لا يوجد طلاب معيّنون لهذا المعلّم حتى الآن.</p>;
+              return (
+                <ul className="tch-students">
+                  {mine.map((r) => (
+                    <li key={r.id} className="name-with-view" style={{ justifyContent: "space-between" }}>
+                      <span>
+                        <strong>{r.name}</strong>
+                        {r.program ? ` — ${r.program}` : ""}
+                        {r.phone ? ` · ${r.phone}` : ""}
+                      </span>
+                      {onOpenStudent && (
+                        <ViewFileBtn title={`عرض ملف ${r.name}`} onClick={() => onOpenStudent(r.id)} />
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              );
+            })()}
+          </div>
+
+          <div className="admin-card">
+            <h2>تعديل بيانات المعلّم</h2>
+            <p className="muted">حدّث الاسم والتواصل والدور والتخصص والدرجة والبرامج.</p>
+            <form className="admin-form" onSubmit={(e) => { e.preventDefault(); saveEdit(selected); }}>
+              <div className="field"><label>الاسم</label><input type="text" value={editForm.name} onChange={(e) => setEditForm((f) => ({ ...f, name: e.target.value }))} required /></div>
+              <div className="field"><label>الجنس</label>
+                <select value={editForm.gender} onChange={(e) => {
+                  const gender = e.target.value;
+                  const roles = Store.getTeacherRoles(gender);
+                  setEditForm((f) => ({ ...f, gender, role: roles.includes(f.role) ? f.role : "" }));
+                }}>
+                  <option value="male">ذكر</option>
+                  <option value="female">أنثى</option>
+                </select>
+              </div>
+              <div className="field"><label>الهاتف</label><input type="text" value={editForm.phone} onChange={(e) => setEditForm((f) => ({ ...f, phone: e.target.value }))} /></div>
+              <div className="field"><label>البريد</label><input type="email" value={editForm.email} onChange={(e) => setEditForm((f) => ({ ...f, email: e.target.value }))} /></div>
+              {canChangePassword && (
+                <div className="field"><label>كلمة مرور جديدة (اختياري)</label><input type="password" value={editForm.password || ""} onChange={(e) => setEditForm((f) => ({ ...f, password: e.target.value }))} placeholder="اتركه فارغًا للإبقاء" autoComplete="new-password" /></div>
+              )}
+            </form>
+            <TeacherMetaFields
+              meta={editForm}
+              onChange={(meta) => setEditForm((f) => ({ ...f, ...meta }))}
+              gender={editForm.gender || "male"}
+              idPrefix={"sup-edit-" + selected.id}
+            />
+            <div style={{ marginTop: 14 }}>
+              <button type="button" className="btn btn--gold btn--sm" onClick={() => saveEdit(selected)}>حفظ بيانات المعلّم</button>
+            </div>
+          </div>
+        </>
+      )}
     </section>
   );
 }
@@ -846,11 +2209,19 @@ function LivePanel({ live, schedule, reload, toast }) {
     };
     if (!entry.title && !entry.topic && !entry.teacher) { toast("اكتب عنوان اللقاء على الأقل"); return; }
     if (editId) {
-      if (cloudOn()) { Cloud.admin("live_update", { id: editId, patch: entry }); toast("جارٍ التحديث…"); afterWrite(reload); }
-      else { Store.updateLiveSession(editId, entry); reload(); toast("تم تحديث الحلقة"); }
+      persistLocal(
+        () => Store.updateLiveSession(editId, entry),
+        () => apiPatch("live", editId, entry)
+      );
+      reload();
+      toast("تم تحديث الحلقة");
     } else {
-      if (cloudOn()) { entry.id = "live" + Date.now(); Cloud.admin("live_add", { data: entry }); toast("جارٍ الإضافة…"); afterWrite(reload); }
-      else { Store.addLiveSession(entry); reload(); toast("تمت إضافة الحلقة"); }
+      persistLocal(
+        () => Store.addLiveSession(entry),
+        () => apiAdd("live", entry)
+      );
+      reload();
+      toast("تمت إضافة الحلقة");
     }
     setForm(empty);
     setEditId("");
@@ -862,33 +2233,61 @@ function LivePanel({ live, schedule, reload, toast }) {
   }
   function cancelEdit() { setForm(empty); setEditId(""); }
   function remove(id) {
-    if (cloudOn()) { Cloud.admin("live_remove", { id }); toast("جارٍ الحذف…"); afterWrite(reload); }
-    else { Store.removeLiveSession(id); reload(); toast("تم حذف الحلقة"); }
+    persistLocal(
+      () => Store.removeLiveSession(id),
+      () => apiRemove("live", id)
+    );
+    reload();
+    toast("تم حذف الحلقة");
   }
   function clearAll() {
     if (!confirm("حذف جميع الحلقات المباشرة؟")) return;
-    if (cloudOn()) { Cloud.admin("live_set", { data: [] }); toast("جارٍ الحذف…"); afterWrite(reload); }
-    else { Store.saveLiveSessions([]); reload(); toast("تم حذف الحلقات"); }
+    persistLocal(
+      () => Store.saveLiveSessions([]),
+      () => apiWipe("live")
+    );
+    reload();
+    toast("تم حذف الحلقات");
   }
   function importFromSchedule() {
     if (!schedule.length) { toast("لا يوجد جدول للاستيراد منه"); return; }
-    const imported = schedule.map((e) => ({
-      id: "live" + Date.now() + Math.random().toString(36).slice(2, 6),
-      title: e.title || "",
-      topic: (Store.TYPES && Store.TYPES[e.type]) || "",
-      teacher: e.teacher || "",
-      link: "",
-      time: (e.day || "") + " · " + (e.time || ""),
-    }));
-    if (cloudOn()) { Cloud.admin("live_set", { data: imported }); toast("جارٍ الاستيراد…"); afterWrite(reload); }
-    else { Store.saveLiveSessions(imported); reload(); toast("تم استيراد " + imported.length + " حلقة — عدّل الروابط ثم احفظ"); }
+    const prev = live || [];
+    const imported = schedule.map((e) => {
+      const liveId = "live_" + e.id;
+      const existing = prev.find((l) => l.scheduleId === e.id || l.id === liveId);
+      return {
+        id: liveId,
+        scheduleId: e.id,
+        title: e.title || "",
+        topic: (Store.TYPES && Store.TYPES[e.type]) || "",
+        teacher: e.teacher || "",
+        link: (existing && existing.link) || "",
+        time: (e.day || "") + " · " + (e.time || ""),
+        gender: e.gender || "",
+      };
+    });
+    // أبقِ اللقاءات اليدوية (غير المرتبطة بالجدول)
+    const orphans = prev.filter((l) => {
+      if (!l) return false;
+      if (l.scheduleId && schedule.some((s) => s.id === l.scheduleId)) return false;
+      if (l.id && String(l.id).startsWith("live_") && schedule.some((s) => ("live_" + s.id) === l.id)) return false;
+      return !imported.some((i) => i.id === l.id);
+    });
+    const next = imported.concat(orphans);
+    const apiRows = next.map((row) => Store.livePayloadForApi(row));
+    persistLocal(
+      () => Store.saveLiveSessions(next),
+      () => apiSetAll("live", apiRows)
+    );
+    reload();
+    toast("تم استيراد " + imported.length + " لقاء من الجدول — كل موعد يظهر في المباشر في يومه");
   }
 
   return (
     <section className="admin-panel active">
       <div className="admin-card">
         <h2>{editId ? "تعديل حلقة مباشرة" : "إضافة حلقة مباشرة"}</h2>
-        <p className="muted">تظهر هذه الحلقات في قسم «التعلّم عن بُعد» في الصفحة الرئيسية، وكل حلقة لها زر انضمام خاص بها.</p>
+        <p className="muted">تظهر هذه الحلقات في قسم «التعلّم عن بُعد». مواعيد الجدول تظهر تلقائيًا في المباشر في يومها؛ إن تزامن أكثر من لقاء في نفس الساعة تظهر عدة شاشات.</p>
         <form className="admin-form" onSubmit={submit}>
           <div className="field field--full"><label>عنوان اللقاء</label><input type="text" placeholder="مثال: حلقة تلاوة وتجويد" value={form.title} onChange={set("title")} /></div>
           <div className="field field--full"><label>موضوع اللقاء</label><input type="text" placeholder="مثال: أحكام النون الساكنة والتنوين" value={form.topic} onChange={set("topic")} /></div>
@@ -902,8 +2301,21 @@ function LivePanel({ live, schedule, reload, toast }) {
       </div>
       <div className="admin-card">
         <div className="admin-head-row">
-          <div><h2>الحلقات المباشرة الحالية</h2><p className="muted">تظهر كلها للزوّار. اضغط «تعديل» لتغيير أي حلقة.</p></div>
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <div><h2>الحلقات المباشرة الحالية</h2><p className="muted">في الصفحة الرئيسية يظهر لليوم الحالي فقط ما كان وقته يبدأ باسم يوم (مثل: السبت · 18:00). اللقاءات بلا يوم تظهر دائمًا.</p></div>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+            {(() => {
+              const report = buildLiveSessionsReport(live);
+              return (
+                <ExportBar
+                  title="تقرير الحلقات المباشرة"
+                  filename={report.filename}
+                  headers={report.headers}
+                  rows={report.rows}
+                  stats={report.stats}
+                  toast={toast}
+                />
+              );
+            })()}
             <button className="btn btn--gold-outline btn--sm" onClick={importFromSchedule}>استيراد من الجدول</button>
             {live.length > 0 && <button className="btn btn--danger btn--sm" onClick={clearAll}>حذف الكل</button>}
           </div>
@@ -937,16 +2349,17 @@ function LivePanel({ live, schedule, reload, toast }) {
 }
 
 /* ===================== SETTINGS ===================== */
-function SettingsPanel({ toast, reloadAll }) {
+function SettingsPanel({ toast, reloadAll, canChangePassword = false, canManageSubjects = false }) {
   const [s, setS] = useState(() => Store.getSettings());
   const [gStatus, setGStatus] = useState({ text: "", error: false });
   const [newPwd, setNewPwd] = useState("");
+  const [newUser, setNewUser] = useState("");
   const [visitorCount, setVisitorCount] = useState(() => getVisitorCount());
   const set = (k) => (e) => setS((o) => ({ ...o, [k]: e.target.value }));
 
   function saveSettings(e) {
     e.preventDefault();
-    Store.saveSettings({
+    persistSettings({
       academyName: s.academyName.trim(),
       tagline: (s.tagline || "").trim(),
       email: (s.email || "").trim(),
@@ -957,6 +2370,7 @@ function SettingsPanel({ toast, reloadAll }) {
       youtube: (s.youtube || "").trim(),
       instagram: (s.instagram || "").trim(),
       twitter: (s.twitter || "").trim(),
+      telegram: (s.telegram || "").trim(),
       liveLink: (s.liveLink || "").trim(),
       liveLabel: (s.liveLabel || "").trim(),
       liveNote: (s.liveNote || "").trim(),
@@ -970,7 +2384,7 @@ function SettingsPanel({ toast, reloadAll }) {
   }
   function saveCertTpl(e) {
     e.preventDefault();
-    Store.saveSettings({
+    persistSettings({
       certAcademySub: (s.certAcademySub || "").trim(),
       certTitle: (s.certTitle || "").trim(),
       certLeadSuffix: (s.certLeadSuffix || "").trim(),
@@ -984,11 +2398,11 @@ function SettingsPanel({ toast, reloadAll }) {
   }
   function saveGoogle(e) {
     e.preventDefault();
-    Store.saveSettings({ googleScriptUrl: (s.googleScriptUrl || "").trim(), googleToken: (s.googleToken || "").trim() });
+    persistSettings({ googleScriptUrl: (s.googleScriptUrl || "").trim(), googleToken: (s.googleToken || "").trim() });
     toast("تم حفظ إعدادات الربط");
   }
   async function testGoogle() {
-    Store.saveSettings({ googleScriptUrl: (s.googleScriptUrl || "").trim(), googleToken: (s.googleToken || "").trim() });
+    persistSettings({ googleScriptUrl: (s.googleScriptUrl || "").trim(), googleToken: (s.googleToken || "").trim() });
     if (!cloudOn()) { setGStatus({ text: "الرجاء إدخال رابط صحيح يبدأ بـ https://", error: true }); return; }
     setGStatus({ text: "جارٍ الاختبار…", error: false });
     try {
@@ -1006,11 +2420,17 @@ function SettingsPanel({ toast, reloadAll }) {
   }
   function savePassword(e) {
     e.preventDefault();
+    if (!canChangePassword) { toast("ليست لديك صلاحية تغيير كلمة المرور"); return; }
+    const user = newUser.trim();
     const v = newPwd.trim();
-    if (!v) { toast("لم يتم تغيير كلمة المرور"); return; }
-    Store.saveSettings({ adminPassword: v });
+    if (!user && !v) { toast("لم يتم تغيير بيانات الدخول"); return; }
+    const patch = {};
+    if (user) patch.adminUsername = user;
+    if (v) patch.adminPasswordNew = v;
+    persistSettings(patch);
+    setNewUser("");
     setNewPwd("");
-    toast("تم تحديث كلمة المرور");
+    toast("تم تحديث بيانات دخول المشرف العام");
   }
   function resetAll() {
     if (confirm("سيتم استعادة كل الإعدادات والجدول إلى الوضع الافتراضي (لن تُحذف الطلبات). متابعة؟")) {
@@ -1071,7 +2491,7 @@ function SettingsPanel({ toast, reloadAll }) {
         return;
       }
     }
-    Store.saveSettings({
+    persistSettings({
       chatbotEnabled: String(s.chatbotEnabled) !== "false",
       openaiModel: (s.openaiModel || "gpt-4o-mini").trim(),
       chatbotConfigured: key ? true : !!Store.getSettings().chatbotConfigured,
@@ -1100,9 +2520,10 @@ function SettingsPanel({ toast, reloadAll }) {
           <div className="field"><label>البريد الإلكتروني</label><input type="text" value={s.email || ""} onChange={set("email")} /></div>
           <div className="field"><label>رقم الهاتف</label><input type="text" value={s.phone || ""} onChange={set("phone")} /></div>
           <div className="field field--full"><label>الموقع / طريقة الحضور</label><input type="text" value={s.location || ""} onChange={set("location")} /></div>
-          <div className="field"><label>رابط واتساب (يظهر بجانب الشعار)</label><input type="text" placeholder="https://wa.me/9665xxxxxxx أو رقم" value={s.whatsapp || ""} onChange={set("whatsapp")} /></div>
-          <div className="field"><label>رابط فيسبوك (يظهر بجانب الشعار)</label><input type="text" placeholder="https://facebook.com/..." value={s.facebook || ""} onChange={set("facebook")} /></div>
-          <div className="field"><label>رابط انستغرام (يظهر بجانب الشعار)</label><input type="text" placeholder="https://instagram.com/..." value={s.instagram || ""} onChange={set("instagram")} /></div>
+          <div className="field"><label>رابط واتساب (يظهر في الموقع)</label><input type="text" placeholder="https://wa.me/972566006311 أو رقم" value={s.whatsapp || ""} onChange={set("whatsapp")} /></div>
+          <div className="field"><label>رابط فيسبوك</label><input type="text" placeholder="https://facebook.com/..." value={s.facebook || ""} onChange={set("facebook")} /></div>
+          <div className="field"><label>رابط إنستغرام</label><input type="text" placeholder="https://instagram.com/..." value={s.instagram || ""} onChange={set("instagram")} /></div>
+          <div className="field"><label>رابط تيليغرام</label><input type="text" placeholder="https://t.me/..." value={s.telegram || ""} onChange={set("telegram")} /></div>
           <div className="field"><label>رابط يوتيوب</label><input type="text" value={s.youtube || ""} onChange={set("youtube")} /></div>
           <div className="field"><label>رابط تويتر (X)</label><input type="text" value={s.twitter || ""} onChange={set("twitter")} /></div>
           <div className="field field--full"><label>رابط الحلقة المباشرة (زووم / واتساب)</label><input type="text" placeholder="https://zoom.us/j/... أو https://wa.me/9665xxxxxxx أو رقم واتساب" value={s.liveLink || ""} onChange={set("liveLink")} /></div>
@@ -1153,7 +2574,7 @@ function SettingsPanel({ toast, reloadAll }) {
 
       <div className="admin-card">
         <h2>المساعد الذكي (ChatGPT)</h2>
-        <p className="muted">يردّ المساعد على أسئلة الزوار <strong>فقط</strong> بما يتعلق بمقرأة الإسراء ومحتوى الموقع. يحتاج ربط Google Apps Script ومفتاح OpenAI API.</p>
+        <p className="muted">يردّ المساعد على أسئلة الزوار <strong>فقط</strong> بما يتعلق بأكاديمية و مقرأة الإسراء ومحتوى الموقع. يحتاج ربط Google Apps Script ومفتاح OpenAI API.</p>
         <form className="admin-form" onSubmit={saveChatbot}>
           <div className="field"><label>تفعيل المساعد</label>
             <select value={String(s.chatbotEnabled !== false)} onChange={set("chatbotEnabled")}>
@@ -1191,16 +2612,19 @@ function SettingsPanel({ toast, reloadAll }) {
         <div className="admin-login__error" style={{ color: gStatus.error ? "#ff8a8a" : "var(--gold-300)" }}>{gStatus.text}</div>
       </div>
 
-      <div className="admin-card">
-        <h2>الأمان</h2>
-        <p className="muted">غيّر كلمة مرور لوحة الإدارة.</p>
-        <form className="admin-form" onSubmit={savePassword}>
-          <div className="field"><label>كلمة مرور جديدة</label><input type="password" placeholder="اتركه فارغًا لعدم التغيير" value={newPwd} onChange={(e) => setNewPwd(e.target.value)} /></div>
-          <button type="submit" className="btn btn--gold-outline btn--sm">تحديث كلمة المرور</button>
-        </form>
-      </div>
+      {canChangePassword && (
+        <div className="admin-card">
+          <h2>الأمان</h2>
+          <p className="muted">تحديث بيانات دخول المشرف العام (لا تُعرض للزوّار في صفحة الدخول).</p>
+          <form className="admin-form" onSubmit={savePassword}>
+            <div className="field"><label>اسم مستخدم جديد</label><input type="text" placeholder="اتركه فارغًا لعدم التغيير" value={newUser} onChange={(e) => setNewUser(e.target.value)} autoComplete="off" /></div>
+            <div className="field"><label>كلمة مرور جديدة</label><input type="password" placeholder="اتركه فارغًا لعدم التغيير" value={newPwd} onChange={(e) => setNewPwd(e.target.value)} autoComplete="new-password" /></div>
+            <button type="submit" className="btn btn--gold-outline btn--sm">تحديث بيانات الدخول</button>
+          </form>
+        </div>
+      )}
 
-      <SubjectCatalogPanel toast={toast} />
+      {canManageSubjects && <SubjectCatalogPanel toast={toast} />}
 
       <div className="admin-card">
         <h2>النسخ الاحتياطي والاسترجاع</h2>
@@ -1226,33 +2650,6 @@ function SettingsPanel({ toast, reloadAll }) {
           </label>
         </div>
         <p className="muted" style={{ marginTop: 12, fontSize: ".82rem" }}>للحفظ الدائم والمزامنة بين كل الأجهزة تلقائيًا، فعّل «الربط مع Google» بالأعلى.</p>
-      </div>
-
-      <div className="admin-card">
-        <h2>بيانات تجريبية</h2>
-        <p className="muted">املأ كل الشاشات ببيانات وهمية مترابطة (معلّمون، طلاب، جدول، حلقات مباشرة، إنجازات، واجبات، اختبارات، رسائل) للتأكد من عمل النظام وتكامله.</p>
-        <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 14 }}>
-          <button className="btn btn--gold btn--sm" onClick={() => { if (confirm("سيتم استبدال البيانات الحالية ببيانات تجريبية. متابعة؟")) { seedDemo(); toast("تم تحميل البيانات التجريبية"); setTimeout(() => window.location.reload(), 600); } }}>تحميل بيانات تجريبية</button>
-          <button className="btn btn--danger btn--sm" onClick={() => { if (confirm("حذف كل البيانات (المعلّمون، الطلاب، الجدول، الإنجازات، …)؟")) { clearDemo(); toast("تم حذف البيانات"); setTimeout(() => window.location.reload(), 600); } }}>حذف كل البيانات</button>
-        </div>
-        <div className="demo-creds">
-          <div>
-            <h4>دخول الطلاب (طالب):</h4>
-            <ul>
-              {DEMO_LOGINS.students.map((s) => (
-                <li key={s.email}><strong>{s.name}</strong> — {s.email} · {s.phone} <span className="muted">({s.program})</span></li>
-              ))}
-            </ul>
-          </div>
-          <div>
-            <h4>دخول المعلّمين:</h4>
-            <ul>
-              {DEMO_LOGINS.teachers.map((t) => (
-                <li key={t.phone}><strong>{t.name}</strong> — {t.phone}</li>
-              ))}
-            </ul>
-          </div>
-        </div>
       </div>
 
       <div className="admin-card">

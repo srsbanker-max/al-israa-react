@@ -1,35 +1,45 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
-import Store from "../lib/store.js";
-import Cloud, { cloudOn } from "../lib/cloud.js";
 import { supaOn } from "../lib/supabase.js";
-import { signIn, signUp, resetPassword } from "../lib/auth.js";
-import { lookupUser, lookupSupervisor } from "../lib/data.js";
+import { signIn, resetPassword } from "../lib/auth.js";
+import { authenticateStudent, authenticateTeacher, findSupervisorForMe, loadRegistrations } from "../lib/data.js";
 import { useApp } from "../context/AppContext.jsx";
+import { validatePassword, withoutPassword } from "../lib/passwords.js";
+import { isAccountActive, isStudentRejected, normalizeStudentStatus } from "../lib/accountStatus.js";
+import { emailsEqual } from "../lib/contactNormalize.js";
+import { goToRegister } from "../lib/goRegister.js";
+import {
+  sessionUserId,
+  tryAcquireSession,
+  sessionMeta,
+  sessionAcquireFailMessage,
+} from "../lib/sessionGuard.js";
 
 const firstName = (n) => String(n || "").trim().split(/\s+/)[0] || "حسابي";
-const PROGRAM_OPTIONS = [
-  "تصحيح التلاوة", "حفظ القرآن الكريم", "الإجازة بالسند",
-  "برنامج الأطفال", "القراءات العشر", "دورات النساء",
-];
 
 export default function LoginModal({ onClose }) {
   const { login, toast, lang } = useApp();
   const en = lang === "en";
   const navigate = useNavigate();
   const useSupa = supaOn();
-  const [mode, setMode] = useState(() => (window.location.hash === "#register" ? "register" : "login"));
   const [role, setRole] = useState("student");
   const [value, setValue] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [form, setForm] = useState({ name: "", gender: "", email: "", phone: "", program: "", notes: "", teacherRole: "" });
   const [error, setError] = useState("");
-  const [agree, setAgree] = useState(false);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef(null);
-  const setF = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const isTeacher = role === "teacher";
+
+  async function acquireOrFail(profile) {
+    const got = await tryAcquireSession(sessionUserId(profile), sessionMeta(profile));
+    if (!got.ok) {
+      setError(sessionAcquireFailMessage(got.reason, en));
+      return false;
+    }
+    return true;
+  }
 
   useEffect(() => {
     document.body.classList.add("modal-open");
@@ -49,114 +59,177 @@ export default function LoginModal({ onClose }) {
     return raw || (en ? "Something went wrong." : "حدث خطأ، حاول مرة أخرى.");
   }
 
+  function goRegister() {
+    onClose();
+    window.setTimeout(() => goToRegister(), 0);
+  }
+
   async function handleSupaLogin() {
     const em = email.trim();
     if (!em || !password) { setError(en ? "Enter email and password." : "أدخل البريد وكلمة المرور."); return; }
     setBusy(true); setError("");
     const res = await signIn(em, password);
+    if (!res.ok) { setBusy(false); setError(authErr(res.error, res.error)); return; }
+    if (!res.me) { setBusy(false); setError(en ? "Profile not found." : "لم يُعثر على الملف الشخصي."); return; }
+    if (res.me.role === "admin" || res.me.role === "deputy") {
+      setBusy(false);
+      setError(en ? "Use the admin panel to sign in as manager." : "استخدم لوحة الإدارة لدخول المشرف أو نائبه.");
+      return;
+    }
+    let me = res.me;
+    if (me.role === "teacher") {
+      const sup = await findSupervisorForMe(me);
+      const st = (sup && sup.status) || (me.status === "new" ? "pending" : "approved");
+      me = { ...me, teacherRole: (sup && sup.role) || "", teacherStatus: st };
+      if (sup && !isAccountActive(sup)) {
+        setBusy(false);
+        setError(en ? "Your account is frozen. Contact the administration." : "حسابك مجمّد. تواصل مع الإدارة.");
+        return;
+      }
+      if (st === "pending") {
+        setBusy(false);
+        setError(en
+          ? "Your teacher account is awaiting general supervisor approval. You cannot sign in yet."
+          : "حسابك كمعلّم بانتظار موافقة المشرف العام. لا يمكن الدخول قبل الاعتماد.");
+        return;
+      }
+      if (st === "rejected") {
+        setBusy(false);
+        setError(en ? "Your teacher account was not approved." : "لم تتم الموافقة على حسابك كمعلّم.");
+        return;
+      }
+    }
+    if (me.role === "student") {
+      const regs = await loadRegistrations();
+      const row = (regs || []).find((r) => (me.id && r.id === me.id) || (me.email && emailsEqual(r.email, me.email)));
+      if (row && !isAccountActive(row)) {
+        setBusy(false);
+        setError(en ? "Your account is frozen. Contact the administration." : "حسابك مجمّد. تواصل مع الإدارة.");
+        return;
+      }
+      if (row && isStudentRejected(row)) {
+        setBusy(false);
+        setError(en ? "Your student account was not approved." : "لم تتم الموافقة على طلب تسجيلك كطالب.");
+        return;
+      }
+      const st = row ? normalizeStudentStatus(row.status) : normalizeStudentStatus(me.status);
+      me = {
+        ...me,
+        studentStatus: st,
+        supervisor: (row && row.supervisor) || me.supervisor || "",
+        program: (row && row.program) || me.program || "",
+      };
+      if (st === "pending") {
+        setBusy(false);
+        setError(en
+          ? "Your student account is awaiting general supervisor approval. You cannot sign in yet."
+          : "حسابك كطالب بانتظار موافقة المشرف العام. لا يمكن الدخول قبل الاعتماد.");
+        return;
+      }
+    }
+    if (me.role === "student" && me.active === false) {
+      setBusy(false);
+      setError(en ? "Your account is frozen. Contact the administration." : "حسابك مجمّد. تواصل مع الإدارة.");
+      return;
+    }
+    const ok = await acquireOrFail(me);
     setBusy(false);
-    if (!res.ok) { setError(authErr(res.error, res.error)); return; }
-    if (!res.me) { setError(en ? "Profile not found." : "لم يُعثر على الملف الشخصي."); return; }
-    if (res.me.role === "admin") { setError(en ? "Use the admin panel to sign in as manager." : "استخدم لوحة الإدارة لدخول المدير."); return; }
-    login(res.me);
-    toast((en ? "Welcome, " : "مرحبًا، ") + firstName(res.me.name) + " 🌿");
+    if (!ok) return;
+    login(me);
+    toast((en ? "Welcome, " : "مرحبًا، ") + firstName(me.name) + " 🌿");
     onClose();
-    navigate(res.me.role === "teacher" ? "/teacher" : "/me");
-  }
-
-  async function handleSupaRegister() {
-    const name = form.name.trim();
-    const gender = form.gender;
-    const em = (form.email || email).trim();
-    if (!name) { setError(en ? "Please enter your name." : "اكتب اسمك من فضلك."); return; }
-    if (!gender) { setError(en ? "Please choose your gender." : "اختر الجنس من فضلك."); return; }
-    if (!em) { setError(en ? "Email is required." : "البريد الإلكتروني مطلوب."); return; }
-    if (!password || password.length < 6) { setError(en ? "Password must be at least 6 characters." : "كلمة المرور 6 أحرف على الأقل."); return; }
-    if (role === "student" && !form.program) { setError(en ? "Please choose a program." : "اختر البرنامج من فضلك."); return; }
-    if (role === "teacher" && !form.phone.trim()) { setError(en ? "Please enter your phone number." : "اكتب رقم هاتفك من فضلك."); return; }
-
-    setBusy(true); setError("");
-    const res = await signUp({
-      email: em, password, name, gender,
-      phone: form.phone.trim(), program: form.program,
-      role, notes: form.notes.trim(),
-    });
-    setBusy(false);
-    if (!res.ok) { setError(authErr(res.error, res.error)); return; }
-    if (res.needsConfirm) {
-      toast(en ? "Account created! Check your email to confirm, then sign in." : "تم إنشاء الحساب! تحقق من بريدك للتأكيد ثم سجّل الدخول.");
-      setMode("login"); setEmail(em); setPassword(""); return;
-    }
-    if (res.me) {
-      login(res.me);
-      toast((en ? "Welcome, " : "مرحبًا، ") + firstName(res.me.name) + " 🌿");
-      onClose();
-      navigate(res.me.role === "teacher" ? "/teacher" : "/me");
-    }
+    navigate(me.role === "teacher" ? "/teacher" : "/me");
   }
 
   async function handleLegacyLogin() {
-    if (!value.trim()) return;
+    if (!value.trim()) {
+      setError(en ? "Enter your email, phone, or name." : "أدخل البريد أو رقم الهاتف أو الاسم.");
+      return;
+    }
+    const pwdErr = validatePassword(password, { en });
+    if (pwdErr) { setError(pwdErr); return; }
     setBusy(true); setError("");
+
     if (role === "teacher") {
-      const sup = await lookupSupervisor(value);
+      const res = await authenticateTeacher(value, password);
       setBusy(false);
-      if (sup && sup.name) {
-        login({ role: "teacher", id: sup.id, name: sup.name, phone: sup.phone || "", gender: sup.gender || "", teacherRole: sup.role || "" });
-        toast((en ? "Welcome, " : "مرحبًا، ") + firstName(sup.name) + " 🌿");
-        onClose(); navigate("/teacher");
-      } else {
-        setError(en ? "No teacher found." : "لم نجد معلّمًا/معلّمةً بهذه البيانات.");
+      if (!res.ok) {
+        if (res.reason === "frozen") setError(en ? "Your account is frozen. Contact the administration." : "حسابك مجمّد. تواصل مع الإدارة.");
+        else if (res.reason === "pending") setError(en
+          ? "Your teacher account is awaiting general supervisor approval. You cannot sign in yet."
+          : "حسابك كمعلّم بانتظار موافقة المشرف العام. لا يمكن الدخول قبل الاعتماد.");
+        else if (res.reason === "rejected") setError(en ? "Your teacher account was not approved." : "لم تتم الموافقة على حسابك كمعلّم.");
+        else if (res.reason === "bad_password") setError(en ? "Incorrect password." : "كلمة المرور غير صحيحة.");
+        else if (res.reason === "no_password") setError(en ? "This account has no password set. Contact the admin." : "هذا الحساب بلا كلمة مرور. تواصل مع الإدارة.");
+        else if (res.reason === "offline") setError(en ? "Could not reach the server. Check your connection and try again." : "تعذّر الاتصال بالخادم. تحقّق من الاتصال وحاول مرة أخرى.");
+        else setError(en ? "No teacher found with this email, phone, or name." : "لم نجد معلّمًا/معلّمةً بهذا البريد أو الهاتف أو الاسم.");
+        return;
       }
+      const sup = res.user;
+      const me = withoutPassword({
+        role: "teacher", id: sup.id, name: sup.name, phone: sup.phone || "", gender: sup.gender || "",
+        email: sup.email || "", teacherRole: "", teacherStatus: "approved",
+      });
+      if (sup.status === "pending" || sup.status === "new") {
+        setError(en
+          ? "Your teacher account is awaiting general supervisor approval. You cannot sign in yet."
+          : "حسابك كمعلّم بانتظار موافقة المشرف العام. لا يمكن الدخول قبل الاعتماد.");
+        return;
+      }
+      if (sup.status === "rejected") {
+        setError(en ? "Your teacher account was not approved." : "لم تتم الموافقة على حسابك كمعلّم.");
+        return;
+      }
+      const teacherMe = { ...me, teacherRole: sup.role || "", teacherStatus: "approved" };
+      const ok = await acquireOrFail(teacherMe);
+      if (!ok) return;
+      login(teacherMe);
+      toast((en ? "Welcome, " : "مرحبًا، ") + firstName(sup.name) + " 🌿");
+      onClose();
+      navigate("/teacher");
       return;
     }
-    const found = await lookupUser(value);
+
+    const res = await authenticateStudent(value, password);
     setBusy(false);
-    if (found && found.name) {
-      login({ role: "student", id: found.id || "", name: found.name, program: found.program || "", email: found.email || "", phone: found.phone || "", supervisor: found.supervisor || "", gender: found.gender || "" });
-      toast((en ? "Welcome back, " : "مرحبًا بعودتك، ") + firstName(found.name) + " 🌿");
-      onClose(); navigate("/me");
-    } else {
-      setError(en ? "No registration found with this email or phone." : "لم نجد تسجيلًا بهذا البريد أو الهاتف.");
-    }
-  }
-
-  function handleLegacyRegister() {
-    const name = form.name.trim();
-    const phone = form.phone.trim();
-    const gender = form.gender;
-    if (!name) { setError(en ? "Please enter your name." : "اكتب اسمك من فضلك."); return; }
-    if (!gender) { setError(en ? "Please choose your gender." : "اختر الجنس من فضلك."); return; }
-
-    if (role === "teacher") {
-      if (!phone) { setError(en ? "Please enter your phone number." : "اكتب رقم هاتفك من فضلك."); return; }
-      if (!form.teacherRole) { setError(en ? "Please choose your role." : "اختر دورك/مهمتك من فضلك."); return; }
-      const entry = { id: "sup" + Date.now(), name, phone, gender, role: form.teacherRole };
-      if (cloudOn()) Cloud.admin("sup_add", { data: entry });
-      Store.addSupervisor(entry);
-      login({ role: "teacher", id: entry.id, name, phone, gender, teacherRole: form.teacherRole });
-      toast((en ? "Welcome, " : "مرحبًا، ") + firstName(name) + " 🌿");
-      onClose(); navigate("/teacher");
+    if (!res.ok) {
+      if (res.reason === "frozen") setError(en ? "Your account is frozen. Contact the administration." : "حسابك مجمّد. تواصل مع الإدارة.");
+      else if (res.reason === "pending") setError(en
+        ? "Your student account is awaiting general supervisor approval. You cannot sign in yet."
+        : "حسابك كطالب بانتظار موافقة المشرف العام. لا يمكن الدخول قبل الاعتماد.");
+      else if (res.reason === "rejected") setError(en ? "Your student account was not approved." : "لم تتم الموافقة على طلب تسجيلك كطالب.");
+      else if (res.reason === "bad_password") setError(en ? "Incorrect password." : "كلمة المرور غير صحيحة.");
+      else if (res.reason === "no_password") setError(en ? "This account has no password set. Contact the admin." : "هذا الحساب بلا كلمة مرور. تواصل مع الإدارة.");
+      else if (res.reason === "offline") setError(en ? "Could not reach the server. Check your connection and try again." : "تعذّر الاتصال بالخادم. تحقّق من الاتصال وحاول مرة أخرى.");
+      else setError(en ? "No registration found with this email, phone, or name." : "لم نجد تسجيلًا بهذا البريد أو الهاتف أو الاسم.");
       return;
     }
-
-    const em = form.email.trim();
-    if (!em && !phone) { setError(en ? "Enter an email or phone number." : "اكتب بريدًا إلكترونيًا أو رقم هاتف."); return; }
-    if (!form.program) { setError(en ? "Please choose a program." : "اختر البرنامج من فضلك."); return; }
-    const data = {
-      id: "r" + Date.now(), date: new Date().toISOString(),
-      name, gender, email: em, phone, program: form.program, notes: form.notes.trim(), status: "new",
-    };
-    if (cloudOn()) Cloud.register(data).catch(() => {});
-    Store.addRegistration(data);
-    login({ role: "student", id: data.id, name, gender, program: data.program, email: em, phone });
-    toast((en ? "Registered successfully! Welcome 🌿" : "تم تسجيلك بنجاح! أهلًا بك 🌿"));
-    onClose(); navigate("/me");
+    const found = res.user;
+    const studentMe = withoutPassword({
+      role: "student",
+      id: found.id || "",
+      name: found.name,
+      program: found.program || "",
+      email: found.email || "",
+      phone: found.phone || "",
+      supervisor: found.supervisor || "",
+      gender: found.gender || "",
+      address: found.address || "",
+      city: found.city || "",
+      country: found.country || "",
+      studentStatus: "approved",
+    });
+    const ok = await acquireOrFail(studentMe);
+    if (!ok) return;
+    login(studentMe);
+    toast((en ? "Welcome back, " : "مرحبًا بعودتك، ") + firstName(found.name) + " 🌿");
+    onClose();
+    navigate("/me");
   }
 
   async function handleForgot() {
-    const em = email.trim() || form.email.trim();
-    if (!em) { setError(en ? "Enter your email first." : "أدخل بريدك أولًا."); return; }
+    const em = email.trim() || value.trim();
+    if (!em || !em.includes("@")) { setError(en ? "Enter your email first." : "أدخل بريدك أولًا."); return; }
     setBusy(true);
     const res = await resetPassword(em);
     setBusy(false);
@@ -164,21 +237,12 @@ export default function LoginModal({ onClose }) {
     else setError(authErr(res.error, res.error));
   }
 
-  function submit(e) {
+  async function submit(e) {
     e.preventDefault();
     setError("");
-    if (!agree) { setError(en ? "Please agree to the regulations & policies to continue." : "يرجى الموافقة على اللوائح والسياسات للمتابعة."); return; }
-    if (useSupa) {
-      if (mode === "login") handleSupaLogin();
-      else handleSupaRegister();
-    } else {
-      if (mode === "login") handleLegacyLogin();
-      else handleLegacyRegister();
-    }
+    if (useSupa) await handleSupaLogin();
+    else await handleLegacyLogin();
   }
-
-  const isReg = mode === "register";
-  const isTeacher = role === "teacher";
 
   return createPortal(
     <div className="modal">
@@ -186,7 +250,7 @@ export default function LoginModal({ onClose }) {
       <div className="modal__box" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
         <button type="button" className="modal__x" aria-label={en ? "Close" : "إغلاق"} onClick={onClose}>✕</button>
         <img src="/assets/logo.png" alt="" className="modal__logo" />
-        <h3 id="loginTitle">{isReg ? (en ? "Create an account" : "إنشاء حساب جديد") : (en ? "Sign in" : "تسجيل الدخول")}</h3>
+        <h3 id="loginTitle">{en ? "Sign in" : "تسجيل الدخول"}</h3>
 
         <div className="role-tabs" role="tablist">
           <button type="button" className={"role-tab" + (role === "student" ? " active" : "")} onClick={() => { setRole("student"); setError(""); }}>
@@ -198,143 +262,55 @@ export default function LoginModal({ onClose }) {
         </div>
 
         <form onSubmit={submit} noValidate>
-          {!isReg ? (
-            useSupa ? (
-              <>
-                <p className="modal__sub">{en ? "Sign in with your email and password." : "سجّل الدخول ببريدك وكلمة المرور."}</p>
-                <div className="field">
-                  <label htmlFor="loginEmail">{en ? "Email" : "البريد الإلكتروني"}</label>
-                  <input id="loginEmail" type="email" ref={inputRef} autoComplete="username" required
-                    placeholder="example@mail.com" value={email} onChange={(e) => setEmail(e.target.value)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="loginPwd">{en ? "Password" : "كلمة المرور"}</label>
-                  <input id="loginPwd" type="password" autoComplete="current-password" required
-                    placeholder="••••••••" value={password} onChange={(e) => setPassword(e.target.value)} />
-                </div>
-                <button type="button" className="linklike" style={{ marginBottom: 8 }} onClick={handleForgot}>
-                  {en ? "Forgot password?" : "نسيت كلمة المرور؟"}
-                </button>
-              </>
-            ) : (
-              <>
-                <p className="modal__sub">
-                  {isTeacher
-                    ? (en ? "Enter your name or phone registered by the manager." : "أدخل اسمك أو رقم هاتفك المسجّل لدى مدير المقرأة.")
-                    : (en ? "Enter the email or phone you registered with." : "أدخل البريد الإلكتروني أو رقم الهاتف الذي سجّلت به سابقًا.")}
-                </p>
-                <div className="field">
-                  <label htmlFor="loginId">{isTeacher ? (en ? "Name or phone" : "الاسم أو رقم الهاتف") : (en ? "Email or phone" : "البريد الإلكتروني أو رقم الهاتف")}</label>
-                  <input id="loginId" type="text" ref={inputRef} autoComplete="username" required
-                    placeholder={isTeacher ? (en ? "e.g. Sheikh Ahmad / 05xxxxxxxx" : "مثال: الشيخ أحمد أو 05xxxxxxxx") : (en ? "example@mail.com or 05xxxxxxxx" : "example@mail.com أو 05xxxxxxxx")}
-                    value={value} onChange={(e) => setValue(e.target.value)} />
-                </div>
-              </>
-            )
+          {useSupa ? (
+            <>
+              <p className="modal__sub">{en ? "Sign in with your email and password." : "سجّل الدخول ببريدك وكلمة المرور."}</p>
+              <div className="field">
+                <label htmlFor="loginEmail">{en ? "Email" : "البريد الإلكتروني"}</label>
+                <input id="loginEmail" type="email" ref={inputRef} autoComplete="username" required
+                  placeholder="example@mail.com" value={email} onChange={(e) => setEmail(e.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="loginPwd">{en ? "Password" : "كلمة المرور"}</label>
+                <input id="loginPwd" type="password" autoComplete="current-password" required
+                  placeholder="••••••••" value={password} onChange={(e) => setPassword(e.target.value)} />
+              </div>
+              <button type="button" className="linklike" style={{ marginBottom: 8 }} onClick={handleForgot}>
+                {en ? "Forgot password?" : "نسيت كلمة المرور؟"}
+              </button>
+            </>
           ) : (
             <>
               <p className="modal__sub">
-                {isTeacher
-                  ? (en ? "Register as a teacher." : "سجّل كمعلّم/معلّمة لإدارة طلابك.")
-                  : (en ? "Create your student account." : "أنشئ حساب طالب لمتابعة إنجازك.")}
+                {en
+                  ? "Sign in with email, phone, or name — plus your password."
+                  : "ادخل بالبريد أو رقم الهاتف أو الاسم، مع كلمة المرور."}
               </p>
               <div className="field">
-                <label htmlFor="rName">{en ? "Full name" : "الاسم الكامل"}</label>
-                <input id="rName" type="text" ref={!useSupa ? inputRef : undefined} required placeholder={en ? "Your name" : "اكتب اسمك"} value={form.name} onChange={setF("name")} />
+                <label htmlFor="loginId">{en ? "Email, phone, or name" : "البريد أو الهاتف أو الاسم"}</label>
+                <input id="loginId" type="text" ref={inputRef} autoComplete="username" required
+                  placeholder={en ? "email / 05xxxxxxxx / name" : "البريد أو 05xxxxxxxx أو الاسم"}
+                  value={value} onChange={(e) => setValue(e.target.value)} />
               </div>
               <div className="field">
-                <label htmlFor="rGender">{en ? "Gender" : "الجنس"}</label>
-                <select id="rGender" value={form.gender} onChange={(e) => {
-                  const gender = e.target.value;
-                  setForm((f) => {
-                    const roles = Store.getTeacherRoles(gender);
-                    return { ...f, gender, teacherRole: roles.includes(f.teacherRole) ? f.teacherRole : "" };
-                  });
-                }}>
-                  <option value="">{en ? "Choose" : "اختر"}</option>
-                  <option value="male">{en ? "Male" : "ذكر"}</option>
-                  <option value="female">{en ? "Female" : "أنثى"}</option>
-                </select>
+                <label htmlFor="loginPwdLegacy">{en ? "Password" : "كلمة المرور"}</label>
+                <input id="loginPwdLegacy" type="password" autoComplete="current-password" required
+                  placeholder="••••••••" value={password} onChange={(e) => setPassword(e.target.value)} />
               </div>
-              {isTeacher && (
-                <div className="field">
-                  <label htmlFor="rTeacherRole">{en ? "Role / duty" : "الدور / المهمة"}</label>
-                  <select id="rTeacherRole" value={form.teacherRole} onChange={setF("teacherRole")} required={isTeacher}>
-                    <option value="">{en ? "Choose role" : "اختر الدور"}</option>
-                    {Store.getTeacherRoles(form.gender || "male").map((r) => <option key={r} value={r}>{r}</option>)}
-                  </select>
-                </div>
-              )}
-              <div className="field">
-                <label htmlFor="rEmail">{en ? "Email" : "البريد الإلكتروني"}</label>
-                <input id="rEmail" type="email" required placeholder="example@mail.com" value={form.email} onChange={setF("email")} />
-              </div>
-              {useSupa && (
-                <div className="field">
-                  <label htmlFor="rPwd">{en ? "Password (min 6)" : "كلمة المرور (ستة أحرف على الأقل)"}</label>
-                  <input id="rPwd" type="password" autoComplete="new-password" required placeholder="••••••••" value={password} onChange={(e) => setPassword(e.target.value)} />
-                </div>
-              )}
-              <div className="field">
-                <label htmlFor="rPhone">{en ? "Phone number" : "رقم الهاتف"}</label>
-                <input id="rPhone" type="tel" placeholder="+966 5x xxx xxxx" value={form.phone} onChange={setF("phone")} />
-              </div>
-              {!isTeacher && (
-                <>
-                  <div className="field">
-                    <label htmlFor="rProgram">{en ? "Desired program" : "البرنامج المطلوب"}</label>
-                    <select id="rProgram" value={form.program} onChange={setF("program")}>
-                      <option value="">{en ? "Choose a program" : "اختر البرنامج"}</option>
-                      {PROGRAM_OPTIONS.map((p) => <option key={p} value={p}>{p}</option>)}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label htmlFor="rNotes">{en ? "Notes (optional)" : "ملاحظات (اختياري)"}</label>
-                    <textarea id="rNotes" rows="2" placeholder={en ? "Your level or goal" : "مستواك أو هدفك"} value={form.notes} onChange={setF("notes")} />
-                  </div>
-                </>
-              )}
             </>
           )}
 
-          <label className="consent">
-            <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
-            <span>
-              {en ? "I have read and agree to the " : "أتعهّد بالاطّلاع على "}
-              <a href="/#policies" onClick={onClose}>{en ? "Regulations & Policies" : "اللوائح والسياسات"}</a>
-              {en ? " and the " : " و"}
-              <a href="/#privacy" onClick={onClose}>{en ? "Privacy Policy" : "سياسة الخصوصية"}</a>
-              {en ? ", and pledge to abide by them." : "، والالتزام بها."}
-            </span>
-          </label>
-
-          <button type="submit" className="btn btn--gold modal__submit" disabled={busy || !agree}>
-            {busy ? (en ? "Please wait..." : "جارٍ التحقق...") : isReg ? (en ? "Create account" : "إنشاء الحساب") : (en ? "Sign in" : "دخول")}
+          <button type="submit" className="btn btn--gold modal__submit" disabled={busy}>
+            {busy ? (en ? "Please wait..." : "جارٍ التحقق...") : (en ? "Sign in" : "دخول")}
           </button>
           {error && <p className="modal__msg" style={{ display: "block" }}>{error}</p>}
         </form>
 
         <p className="modal__alt">
-          {isReg ? (
-            <>
-              {en ? "Already have an account? " : "لديك حساب بالفعل؟ "}
-              <a href="#login" onClick={(e) => { e.preventDefault(); setMode("login"); setError(""); }}>{en ? "Sign in" : "تسجيل الدخول"}</a>
-            </>
-          ) : (
-            <>
-              {en ? "Don't have an account? " : "ليس لديك حساب؟ "}
-              <a href="#register" onClick={(e) => {
-                e.preventDefault();
-                setError("");
-                if (useSupa) {
-                  setMode("register");
-                  return;
-                }
-                onClose();
-                window.dispatchEvent(new Event("israa:register"));
-              }}>{en ? "Register now" : "سجّل الآن"}</a>
-            </>
-          )}
+          {en ? "Don't have an account? " : "ليس لديك حساب؟ "}
+          <a href="#register" onClick={(e) => { e.preventDefault(); goRegister(); }}>
+            {en ? "Register on the website" : "سجّل من صفحة الموقع"}
+          </a>
         </p>
       </div>
     </div>,

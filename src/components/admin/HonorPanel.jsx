@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import Store from "../../lib/store.js";
+import { persistLocal, apiAdd, apiPatch, apiRemove, apiWipe } from "../../lib/persist.js";
+import { uploadFile } from "../../lib/upload.js";
 import { printNode } from "../../lib/printNode.js";
 import HonorCertificate from "../HonorCertificate.jsx";
+import ExportBar from "../ExportBar.jsx";
+import { buildHonorsReport } from "../../lib/reports.js";
 
-const EMPTY = { name: "", gender: "male", title: "", program: "", teacher: "", date: "", body: "", image: "" };
+const EMPTY = { name: "", gender: "male", title: "", program: "", teacher: "", date: "", body: "", image: "", studentNo: "", studentId: "" };
 const GLABEL = { male: "طالب", female: "طالبة" };
 
 export default function HonorPanel({ honors, reload, toast, tab: tabProp, onTab }) {
@@ -18,19 +22,39 @@ export default function HonorPanel({ honors, reload, toast, tab: tabProp, onTab 
   const printRefs = useRef({});
   const fileRef = useRef(null);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const students = Store.getRegistrations()
+    .filter((r) => r.status === "approved" || r.status === "done")
+    .sort((a, b) => (Number(a.studentNo) || 1e9) - (Number(b.studentNo) || 1e9));
+
+  function pickStudent(e) {
+    const s = students.find((r) => r.id === e.target.value);
+    if (!s) { setForm((f) => ({ ...f, studentId: "" })); return; }
+    setForm((f) => ({
+      ...f,
+      studentId: s.id,
+      studentNo: s.studentNo ? String(s.studentNo) : "",
+      name: s.name || f.name,
+      gender: s.gender === "female" ? "female" : s.gender === "male" ? "male" : f.gender,
+      program: Store.PROGRAMS.includes(s.program) ? s.program : f.program,
+      teacher: s.supervisor || f.teacher,
+    }));
+  }
 
   useEffect(() => {
     const id = requestAnimationFrame(() => setPrintMount(true));
     return () => cancelAnimationFrame(id);
   }, []);
 
-  function onImage(e) {
+  async function onImage(e) {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
     if (file.size > 2.5 * 1024 * 1024) { toast("حجم الصورة كبير — استخدم صورة أصغر من 2.5MB"); return; }
-    const r = new FileReader();
-    r.onload = () => setForm((f) => ({ ...f, image: String(r.result || "") }));
-    r.readAsDataURL(file);
+    try {
+      const up = await uploadFile(file, "honors");
+      setForm((f) => ({ ...f, image: up.url }));
+    } catch (err) {
+      toast((err && err.message) || "تعذّر رفع الصورة");
+    }
   }
   function clearImage() {
     setForm((f) => ({ ...f, image: "" }));
@@ -43,10 +67,17 @@ export default function HonorPanel({ honors, reload, toast, tab: tabProp, onTab 
       name: form.name.trim(), gender: form.gender, title: form.title.trim(),
       program: form.program, teacher: form.teacher.trim(), date: form.date.trim(),
       body: form.body.trim(), image: form.image || "",
+      studentNo: String(form.studentNo || "").trim(), studentId: form.studentId || "",
     };
     if (!entry.name && !entry.image) { toast("اكتب اسم الطالب أو ارفع صورة الشهادة"); return; }
-    if (editId) { Store.updateHonor(editId, entry); toast("تم تحديث الشهادة"); }
-    else { Store.addHonor(entry); toast("تمت إضافة الشهادة إلى لوحة الشرف"); }
+    if (editId) {
+      persistLocal(() => Store.updateHonor(editId, entry), () => apiPatch("honors", editId, entry));
+      toast("تم تحديث الشهادة");
+    } else {
+      const withId = { ...entry, id: "h" + Date.now() };
+      persistLocal(() => Store.addHonor(withId), () => apiAdd("honors", withId));
+      toast("تمت إضافة الشهادة إلى لوحة الشرف");
+    }
     reset();
     reload();
     setTab("list");
@@ -57,6 +88,7 @@ export default function HonorPanel({ honors, reload, toast, tab: tabProp, onTab 
       name: h.name || "", gender: h.gender || "male", title: h.title || "",
       program: h.program || "", teacher: h.teacher || "", date: h.date || "",
       body: h.body || "", image: h.image || "",
+      studentNo: h.studentNo ? String(h.studentNo) : "", studentId: h.studentId || "",
     });
     setTab("edit");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -64,12 +96,15 @@ export default function HonorPanel({ honors, reload, toast, tab: tabProp, onTab 
   function reset() { setForm(EMPTY); setEditId(""); if (fileRef.current) fileRef.current.value = ""; }
   function remove(id) {
     if (!confirm("حذف هذه الشهادة من لوحة الشرف؟")) return;
-    Store.removeHonor(id); reload(); toast("تم حذف الشهادة");
+    persistLocal(() => Store.removeHonor(id), () => apiRemove("honors", id));
+    reload(); toast("تم حذف الشهادة");
     if (editId === id) reset();
   }
   function resetAll() {
-    if (!confirm("استعادة شهادات لوحة الشرف الافتراضية؟")) return;
-    Store.resetHonors(); reload(); toast("تمت استعادة الشهادات الافتراضية");
+    if (!confirm("حذف كل شهادات لوحة الشرف؟")) return;
+    persistLocal(() => Store.saveHonors([]), () => apiWipe("honors"));
+    reload();
+    toast("تم مسح الشهادات");
   }
   function printHonor(h) {
     printNode(printRefs.current[h.id], "شهادة " + (h.name || ""));
@@ -79,6 +114,7 @@ export default function HonorPanel({ honors, reload, toast, tab: tabProp, onTab 
   const preview = {
     name: form.name || "اسم الطالب", gender: form.gender, title: form.title,
     program: form.program, teacher: form.teacher, date: form.date, body: form.body, image: form.image,
+    studentNo: form.studentNo,
   };
 
   /* ---- نموذج التعبئة (يُستخدم للإصدار والتعديل) ---- */
@@ -86,6 +122,15 @@ export default function HonorPanel({ honors, reload, toast, tab: tabProp, onTab 
     return (
       <div className="honor-admin__split">
         <form className="admin-form" onSubmit={submit}>
+          <div className="field field--full"><label>اختيار طالب مقبول (يُعبّئ الاسم ورقم الطالب تلقائيًا)</label>
+            <select value={form.studentId} onChange={pickStudent}>
+              <option value="">— إدخال يدوي —</option>
+              {students.map((s) => (
+                <option key={s.id} value={s.id}>{s.studentNo ? `${s.studentNo} · ` : ""}{s.name}{s.program ? " — " + s.program : ""}</option>
+              ))}
+            </select>
+          </div>
+          <div className="field"><label>رقم الطالب</label><input type="text" inputMode="numeric" value={form.studentNo} onChange={set("studentNo")} placeholder="مثال: 12" /></div>
           <div className="field"><label>اسم الطالب/ة</label><input type="text" value={form.name} onChange={set("name")} placeholder="مثال: مريم محمد الحسن" /></div>
           <div className="field"><label>الصفة</label>
             <select value={form.gender} onChange={set("gender")}>
@@ -155,10 +200,23 @@ export default function HonorPanel({ honors, reload, toast, tab: tabProp, onTab 
         <div className="admin-card">
           <div className="admin-head-row">
             <div><h2>شهادات الشرف الصادرة</h2><p className="muted">الشهادات المنشورة حاليًا في صفحة لوحة الشرف ({honors.length}).</p></div>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              {(() => {
+                const report = buildHonorsReport(honors);
+                return (
+                  <ExportBar
+                    title="تقرير لوحة الشرف"
+                    filename={report.filename}
+                    headers={report.headers}
+                    rows={report.rows}
+                    stats={report.stats}
+                    toast={toast}
+                  />
+                );
+              })()}
               <button className="btn btn--gold btn--sm" onClick={goIssue}>🏅 إصدار شهادة جديدة</button>
               <button className="btn btn--gold-outline btn--sm" onClick={() => setTab("edit")}>✎ تعديل الشهادات</button>
-              <button className="btn btn--gold-outline btn--sm" onClick={resetAll}>استعادة الافتراضي</button>
+              <button className="btn btn--gold-outline btn--sm" onClick={resetAll}>مسح الكل</button>
             </div>
           </div>
           {!honors.length ? (
@@ -172,7 +230,7 @@ export default function HonorPanel({ honors, reload, toast, tab: tabProp, onTab 
                   </div>
                   <div className="honor-admin__meta">
                     <strong>{h.name || "(صورة شهادة)"}</strong>
-                    <span className="muted">{GLABEL[h.gender] || ""}{h.program ? " · " + h.program : ""}</span>
+                    <span className="muted">{h.studentNo ? "رقم " + h.studentNo + " · " : ""}{GLABEL[h.gender] || ""}{h.program ? " · " + h.program : ""}</span>
                     <div className="honor-admin__btns">
                       <button className="btn btn--gold btn--sm" onClick={() => edit(h)}>✎ تعديل</button>
                       <button className="btn btn--gold-outline btn--sm" onClick={() => printHonor(h)}>🖨 طباعة</button>

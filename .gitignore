@@ -19,3 +19,24 @@ Thumbs.db
 
 # misc
 *.local
+.vercel
+
+# uploaded media (keep only public/uploads placeholders)
+/uploads/**
+!/uploads/.htaccess
+!/public/uploads/.htaccess
+!/public/uploads/index.html
+
+# python cache / backups
+__pycache__/
+*.pyc
+*.bak
+
+# one-off deploy/debug helpers (may harvest or carry secrets)
+scripts/_deploy_now_tmp.py
+scripts/_restore_db_tmp.py
+scripts/_debug_upload.py
+scripts/_ftp_probe_http.py
+scripts/_promote.php
+scripts/_promote_only.py
+scripts/_verify_live.py

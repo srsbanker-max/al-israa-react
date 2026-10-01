@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
-import { AppProvider } from "../context/AppContext.jsx";
 import Store from "../lib/store.js";
-import Intro from "../components/Intro.jsx";
 import Navbar from "../components/Navbar.jsx";
 import Hero from "../components/Hero.jsx";
 import About from "../components/About.jsx";
+import AcademyStats from "../components/AcademyStats.jsx";
 import VisionMission from "../components/VisionMission.jsx";
 import License from "../components/License.jsx";
 import Offerings from "../components/Offerings.jsx";
@@ -14,11 +13,19 @@ import Teachers from "../components/Teachers.jsx";
 import Projects from "../components/Projects.jsx";
 import Management from "../components/Management.jsx";
 import Schedule from "../components/Schedule.jsx";
+import CirclesStrip from "../components/CirclesStrip.jsx";
 import MediaCenter from "../components/MediaCenter.jsx";
 import Blog from "../components/Blog.jsx";
 import SummerCourses from "../components/SummerCourses.jsx";
 import HonorBoard from "../components/HonorBoard.jsx";
 import Library from "../components/Library.jsx";
+import QuranMushaf from "../components/QuranMushaf.jsx";
+import QiraatMushaf from "../components/QiraatMushaf.jsx";
+import UthmaniMushaf from "../components/UthmaniMushaf.jsx";
+import QiraatTarajim from "../components/QiraatTarajim.jsx";
+import Muhaffiz from "../components/Muhaffiz.jsx";
+import HuffazGuide from "../components/HuffazGuide.jsx";
+import ContentLibrarySection from "../components/ContentLibrarySection.jsx";
 import Regulations from "../components/Regulations.jsx";
 import Policies from "../components/Policies.jsx";
 import PrivacyPolicy from "../components/PrivacyPolicy.jsx";
@@ -47,13 +54,29 @@ export default function Home() {
     document.title = settings.academyName + " | Al-Israa Global Quran Academy";
   }, [settings]);
 
+  useEffect(() => {
+    function jump() {
+      const raw = String(window.location.hash || "").replace(/^#/, "");
+      if (!raw) return;
+      const id = raw.split("/")[0];
+      const el = (id === "reviews" && document.getElementById("review-form")) || document.getElementById(id);
+      el?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    const t = window.setTimeout(jump, 80);
+    window.addEventListener("hashchange", jump);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener("hashchange", jump);
+    };
+  }, []);
+
   return (
-    <AppProvider>
-      <Intro />
+    <>
       <Navbar settings={settings} />
       <main>
         <Hero />
         <About />
+        <AcademyStats />
         <VisionMission />
         <Offerings />
         <Advantages />
@@ -63,11 +86,21 @@ export default function Home() {
         <Teachers />
         <Projects />
         <Management />
+        <CirclesStrip />
         <Schedule />
         <HonorBoard />
         <MediaCenter />
         <Blog />
         <Library />
+        <QuranMushaf />
+        <QiraatMushaf />
+        <UthmaniMushaf />
+        <QiraatTarajim />
+        <Muhaffiz />
+        <HuffazGuide />
+        <ContentLibrarySection sectionKey="reflections" />
+        <ContentLibrarySection sectionKey="memorizers" />
+        <ContentLibrarySection sectionKey="isnad" />
         <Regulations />
         <Policies />
         <PrivacyPolicy settings={settings} />
@@ -79,6 +112,6 @@ export default function Home() {
       </main>
       <Footer settings={settings} />
       <ChatWidget settings={settings} />
-    </AppProvider>
+    </>
   );
 }

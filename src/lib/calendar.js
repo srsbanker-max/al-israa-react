@@ -1,5 +1,5 @@
 /* ============================================================
-   مقرأة الإسراء العالمية — time / calendar (ICS + Google) helpers
+   أكاديمية و مقرأة الإسراء العالمية — time / calendar (ICS + Google) helpers
    ============================================================ */
 import Store from "./store.js";
 
@@ -39,9 +39,16 @@ export function typeLabel(t, en = false) {
   return TYPE_LABEL(t);
 }
 
-export function nextOccurrence(dayName, time) {
-  const target = DAY_NUM[(dayName || "").trim()];
+export function nextOccurrence(dayName, time, weekStart) {
   const [h, m] = parseHM(time);
+  const ws = String(weekStart || "").trim();
+  if (ws) {
+    const ymdStr = dateOfDayInWeek(ws, dayName);
+    const d = parseYMD(ymdStr) || new Date();
+    d.setHours(h || 0, m || 0, 0, 0);
+    return d;
+  }
+  const target = DAY_NUM[(dayName || "").trim()];
   const now = new Date();
   const d = new Date(now);
   d.setHours(h || 0, m || 0, 0, 0);
@@ -56,21 +63,155 @@ const stamp = (d) => d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()
 const escIcs = (s) => String(s || "").replace(/([,;\\])/g, "\\$1").replace(/\n/g, "\\n");
 export const ymd = (d) => d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate());
 
+/* ---- أسابيع المقرأة 2026 (السبت → الجمعة) ---- */
+export const ACADEMY_YEAR = 2026;
+
+export function parseYMD(s) {
+  const m = String(s || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+export function toYMD(d) {
+  if (!(d instanceof Date) || Number.isNaN(d.getTime())) return "";
+  return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+}
+
+/** سبت بداية أسبوع المقرأة الذي يقع فيه التاريخ */
+export function weekStartOf(date = new Date()) {
+  const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const sinceSat = (d.getDay() + 1) % 7; // السبت=0 … الجمعة=6
+  d.setDate(d.getDate() - sinceSat);
+  return toYMD(d);
+}
+
+export function currentWeekStart() {
+  return weekStartOf(new Date());
+}
+
+export function shiftWeek(weekStartYmd, deltaWeeks) {
+  const d = parseYMD(weekStartYmd);
+  if (!d) return weekStartYmd;
+  d.setDate(d.getDate() + (Number(deltaWeeks) || 0) * 7);
+  return toYMD(d);
+}
+
+export function weekEndOf(weekStartYmd) {
+  const d = parseYMD(weekStartYmd);
+  if (!d) return "";
+  d.setDate(d.getDate() + 6);
+  return toYMD(d);
+}
+
+/** كل بدايات الأسابيع (سبت) التي تتقاطع مع سنة المقرأة */
+export function weekStartsForYear(year = ACADEMY_YEAR) {
+  const first = weekStartOf(new Date(year, 0, 1));
+  const last = weekStartOf(new Date(year, 11, 31));
+  const list = [];
+  let ws = first;
+  let guard = 0;
+  while (ws && ws <= last && guard < 60) {
+    list.push(ws);
+    ws = shiftWeek(ws, 1);
+    guard += 1;
+  }
+  return list;
+}
+
+export function clampWeekToAcademy(weekStartYmd, year = ACADEMY_YEAR) {
+  const weeks = weekStartsForYear(year);
+  if (!weeks.length) return weekStartYmd;
+  if (!weekStartYmd || weekStartYmd < weeks[0]) return weeks[0];
+  if (weekStartYmd > weeks[weeks.length - 1]) return weeks[weeks.length - 1];
+  return weekStartYmd;
+}
+
+export function defaultWeekStart(year = ACADEMY_YEAR) {
+  const cur = currentWeekStart();
+  return clampWeekToAcademy(cur, year);
+}
+
+export function normalizeWeekStart(entry) {
+  if (!entry) return "";
+  return String(entry.weekStart || entry.week_start || "").trim();
+}
+
+/** الموعد يظهر في هذا الأسبوع: إمّا مرتبط به، أو أسبوعي متكرر بلا weekStart */
+export function entryInWeek(entry, weekStartYmd) {
+  const ws = normalizeWeekStart(entry);
+  if (!ws) return true;
+  return ws === weekStartYmd;
+}
+
+export function filterScheduleByWeek(schedule, weekStartYmd) {
+  return (schedule || []).filter((e) => entryInWeek(e, weekStartYmd));
+}
+
+export function dateOfDayInWeek(weekStartYmd, dayName) {
+  let name = String(dayName || "").trim();
+  if (name === "الاثنين") name = "الإثنين";
+  const idx = Store.DAYS.indexOf(name);
+  const d = parseYMD(weekStartYmd);
+  if (!d) return "";
+  if (idx >= 0) d.setDate(d.getDate() + idx);
+  return toYMD(d);
+}
+
+const MONTH_AR = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+const MONTH_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+export function formatYmdShort(ymd, en = false) {
+  const d = parseYMD(ymd);
+  if (!d) return "";
+  const day = d.getDate();
+  const mon = en ? MONTH_EN[d.getMonth()] : MONTH_AR[d.getMonth()];
+  return en ? `${day} ${mon}` : `${day} ${mon}`;
+}
+
+export function formatWeekRange(weekStartYmd, en = false) {
+  const start = weekStartYmd;
+  const end = weekEndOf(weekStartYmd);
+  if (!start || !end) return "";
+  const a = parseYMD(start);
+  const b = parseYMD(end);
+  if (!a || !b) return start;
+  const year = a.getFullYear() === b.getFullYear() ? a.getFullYear() : `${a.getFullYear()}–${b.getFullYear()}`;
+  if (en) {
+    return `${formatYmdShort(start, true)} – ${formatYmdShort(end, true)} ${year}`;
+  }
+  return `${formatYmdShort(start)} – ${formatYmdShort(end)} ${year}`;
+}
+
+export function weekNumberInYear(weekStartYmd, year = ACADEMY_YEAR) {
+  const weeks = weekStartsForYear(year);
+  const i = weeks.indexOf(weekStartYmd);
+  return i >= 0 ? i + 1 : 0;
+}
+
+export function formatWeekLabel(weekStartYmd, en = false) {
+  const n = weekNumberInYear(weekStartYmd);
+  const range = formatWeekRange(weekStartYmd, en);
+  if (en) return n ? `Week ${n} · ${range}` : range;
+  return n ? `الأسبوع ${n} · ${range}` : range;
+}
+
 function eventDescription(e) {
-  return TYPE_LABEL(e.type) + (e.teacher ? " — " + e.teacher : "") + " | مقرأة الإسراء العالمية";
+  return TYPE_LABEL(e.type) + (e.teacher ? " — " + e.teacher : "") + " | أكاديمية و مقرأة الإسراء العالمية";
 }
 
 export function buildICS(events) {
   const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Al-Israa//Quran Academy//AR", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"];
   events.forEach((e, i) => {
-    const start = nextOccurrence(e.day, e.time);
+    const ws = normalizeWeekStart(e);
+    const start = nextOccurrence(e.day, e.time, ws);
     const end = new Date(start.getTime() + 60 * 60000);
     lines.push("BEGIN:VEVENT");
     lines.push("UID:" + (e.id || "ev" + i) + "-" + Date.now() + "@al-israa");
     lines.push("DTSTAMP:" + stamp(new Date()));
     lines.push("DTSTART:" + stamp(start));
     lines.push("DTEND:" + stamp(end));
-    lines.push("RRULE:FREQ=WEEKLY;BYDAY=" + (DAY_CODE[(e.day || "").trim()] || "SA"));
+    if (!ws) lines.push("RRULE:FREQ=WEEKLY;BYDAY=" + (DAY_CODE[(e.day || "").trim()] || "SA"));
     lines.push("SUMMARY:" + escIcs(e.title));
     lines.push("DESCRIPTION:" + escIcs(eventDescription(e)));
     lines.push("END:VEVENT");
@@ -92,16 +233,17 @@ export function downloadICS(events, filename) {
 }
 
 export function gcalLink(e) {
-  const start = nextOccurrence(e.day, e.time);
+  const ws = normalizeWeekStart(e);
+  const start = nextOccurrence(e.day, e.time, ws);
   const end = new Date(start.getTime() + 60 * 60000);
   const params = new URLSearchParams({
     action: "TEMPLATE",
     text: e.title,
     details: eventDescription(e),
     dates: stamp(start) + "/" + stamp(end),
-    recur: "RRULE:FREQ=WEEKLY;BYDAY=" + (DAY_CODE[(e.day || "").trim()] || "SA"),
     ctz: TZ,
   });
+  if (!ws) params.set("recur", "RRULE:FREQ=WEEKLY;BYDAY=" + (DAY_CODE[(e.day || "").trim()] || "SA"));
   return "https://calendar.google.com/calendar/render?" + params.toString();
 }
 
@@ -110,7 +252,7 @@ export function isGeneralProgram(p) {
   return !v || v === "عام" || v === "للجميع";
 }
 
-/** مواعيد الطالب: حلقات معلّمه/معلّمتها + المواعيد العامة لبرنامجه */
+/** مواعيد الطالب: حلقات معلّمه المسؤول + ما يطابق برنامجه (أو المواعيد العامة) */
 export function studentSessions(schedule, { program, supervisor, gender } = {}) {
   const prog = (program || "").trim();
   const sup = (supervisor || "").trim();
@@ -119,11 +261,16 @@ export function studentSessions(schedule, { program, supervisor, gender } = {}) 
     if (gender && e.gender && e.gender !== gender) return false;
     const teacher = (e.teacher || "").trim();
     const p = (e.program || "").trim();
+    const programOk = isGeneralProgram(p) || !prog || p === prog;
 
-    if (sup && teacher) return teacher === sup;
-    if (sup && !teacher) return isGeneralProgram(p) || p === prog;
-    if (!sup && teacher) return isGeneralProgram(p) || !prog || p === prog;
-    return isGeneralProgram(p) || !prog || p === prog;
+    if (sup) {
+      // حلقات معلّمه فقط (حسب البرنامج)، أو مواعيد عامة بلا معلّم محدد
+      if (teacher && teacher !== sup) return false;
+      return programOk;
+    }
+
+    // بلا معلّم معيّن: مواعيد البرنامج أو العامة
+    return programOk;
   }).sort((a, b) => (Store.DAYS.indexOf(a.day) - Store.DAYS.indexOf(b.day)) || String(a.time).localeCompare(String(b.time)));
 }
 
@@ -141,6 +288,105 @@ export function studentLiveSessions(live, { supervisor, gender } = {}) {
     if (sup && !teacher) return false;
     return true;
   });
+}
+
+/** اسم اليوم الحالي بالعربية (يطابق Store.DAYS) */
+export function todayArabicDay() {
+  const map = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+  return map[new Date().getDay()];
+}
+
+/** استخراج يوم الحلقة من الحقل day أو من نص الوقت مثل «السبت · 19:37» */
+export function extractSessionDay(session) {
+  if (!session) return "";
+  let raw = String(session.day || "").trim();
+  if (raw === "الاثنين") raw = "الإثنين";
+  if (raw && Store.DAYS.includes(raw)) return raw;
+  const text = String(session.time || "");
+  for (const d of Store.DAYS) {
+    if (text.includes(d)) return d;
+  }
+  if (text.includes("الاثنين")) return "الإثنين";
+  return "";
+}
+
+/** ساعة الموعد من نص مثل «السبت · 16:32» أو «16:32» */
+export function extractSessionClock(session) {
+  const text = String((session && session.time) || "");
+  const m = text.match(/(\d{1,2}):(\d{2})/);
+  if (!m) return "99:99";
+  return pad2(Number(m[1])) + ":" + m[2];
+}
+
+/**
+ * حلقات اليوم فقط ضمن أسبوع المقرأة الحالي.
+ * الجلسات بلا يوم مذكور تبقى ظاهرة (لقاء دائم).
+ */
+export function liveSessionsForToday(live, weekStartYmd = currentWeekStart()) {
+  const today = todayArabicDay();
+  const week = weekStartYmd || currentWeekStart();
+  return (live || []).filter((e) => {
+    if (!entryInWeek(e, week)) return false;
+    const day = extractSessionDay(e);
+    if (!day) return true;
+    return day === today;
+  }).sort((a, b) => extractSessionClock(a).localeCompare(extractSessionClock(b)));
+}
+
+/** تحويل موعد من الجدول → بطاقة لقاء مباشر (مع دمج الرابط إن وُجد) */
+export function scheduleToLiveCard(entry, liveList = []) {
+  if (!entry || !entry.id) return null;
+  const liveId = "live_" + entry.id;
+  const synced = (liveList || []).find((l) =>
+    (l.scheduleId && l.scheduleId === entry.id) || l.id === liveId
+  );
+  const timeStr = entry.time
+    ? ((entry.day || "") + " · " + entry.time)
+    : (entry.day || "");
+  const ws = normalizeWeekStart(entry);
+  return {
+    id: (synced && synced.id) || liveId,
+    scheduleId: entry.id,
+    title: entry.title || "",
+    topic: (Store.TYPES && Store.TYPES[entry.type]) || entry.type || "",
+    teacher: entry.teacher || "",
+    time: timeStr,
+    day: entry.day || "",
+    weekStart: ws || (synced && normalizeWeekStart(synced)) || "",
+    gender: entry.gender || "",
+    link: (synced && synced.link) || "",
+  };
+}
+
+/**
+ * مواعيد أسبوع محدد → لقاءات مباشرة + اللقاءات اليدوية غير المرتبطة بالجدول.
+ */
+export function buildLiveFromSchedule(schedule, live, weekStartYmd = currentWeekStart()) {
+  const liveList = Array.isArray(live) ? live : [];
+  const week = weekStartYmd || currentWeekStart();
+  const sched = filterScheduleByWeek(schedule, week);
+  const fromSchedule = sched.map((e) => scheduleToLiveCard(e, liveList)).filter(Boolean);
+  const covered = new Set();
+  fromSchedule.forEach((c) => {
+    covered.add(c.id);
+    if (c.scheduleId) {
+      covered.add("live_" + c.scheduleId);
+      covered.add(c.scheduleId);
+    }
+  });
+  const orphans = liveList.filter((l) => {
+    if (!l) return false;
+    if (!entryInWeek(l, week)) return false;
+    if (l.scheduleId && covered.has(l.scheduleId)) return false;
+    if (covered.has(l.id)) return false;
+    if (l.scheduleId && sched.some((s) => s.id === l.scheduleId)) return false;
+    if (l.id && String(l.id).startsWith("live_")) {
+      const sid = String(l.id).slice(5);
+      if (sched.some((s) => s.id === sid)) return false;
+    }
+    return true;
+  });
+  return fromSchedule.concat(orphans);
 }
 
 export function relWhen(d) {

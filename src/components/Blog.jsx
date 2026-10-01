@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import Reveal from "./Reveal.jsx";
+import Store from "../lib/store.js";
 import { loadBlog } from "../lib/data.js";
 import { useApp } from "../context/AppContext.jsx";
 import { useHomeContent } from "../hooks/useHomeContent.js";
@@ -19,8 +20,20 @@ export default function Blog() {
 
   useEffect(() => {
     let alive = true;
-    loadBlog().then((d) => { if (alive) setPosts(Array.isArray(d) ? d : []); });
-    return () => { alive = false; };
+    const refresh = () => {
+      loadBlog()
+        .then((d) => { if (alive) setPosts(Array.isArray(d) ? d : []); })
+        .catch(() => { if (alive) setPosts(Store.getBlog()); });
+    };
+    refresh();
+    const onUp = () => refresh();
+    window.addEventListener("israa-blog-update", onUp);
+    window.addEventListener("focus", onUp);
+    return () => {
+      alive = false;
+      window.removeEventListener("israa-blog-update", onUp);
+      window.removeEventListener("focus", onUp);
+    };
   }, []);
 
   useEffect(() => {

@@ -1,5 +1,5 @@
 /* ============================================================
-   مقرأة الإسراء العالمية — Google cloud client (ES module)
+   أكاديمية و مقرأة الإسراء العالمية — Google cloud client (ES module)
    Talks to the Google Apps Script web app.
    - Reads  via JSONP (avoids CORS entirely)
    - Writes via POST (no-cors, fire-and-forget)

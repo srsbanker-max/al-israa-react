@@ -38,7 +38,7 @@ function Rosette() {
 /* شهادة شكر وتقدير — تُعرض على لوحة الشرف وتُطبع PDF */
 const HonorCertificate = forwardRef(function HonorCertificate({ honor, settings, full = false }, ref) {
   const h = honor || {};
-  const academy = (settings && settings.academyName) || "مقرأة الإسراء العالمية";
+  const academy = (settings && settings.academyName) || "أكاديمية و مقرأة الإسراء العالمية";
   const logo = "/assets/logo.png";
 
   // شهادة مرفوعة كصورة جاهزة
@@ -67,6 +67,7 @@ const HonorCertificate = forwardRef(function HonorCertificate({ honor, settings,
         <h3 className="hcert__title">شهادة شكر وتقدير</h3>
         <p className="hcert__congrat">تهنّئ {academy}</p>
         <p className="hcert__name"><span className="hcert__word">{titleWord}:</span> {h.name || "—"}</p>
+        {h.studentNo && <p className="hcert__no">رقم الطالب: <b>{h.studentNo}</b></p>}
         {h.program && <p className="hcert__prog">{h.program}</p>}
         <p className="hcert__body">{h.body || ""}</p>
         {h.date && <p className="hcert__date">{h.date}</p>}

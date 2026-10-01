@@ -1,5 +1,7 @@
 import { useRef, useState } from "react";
 import Store from "../../lib/store.js";
+import { persistLocal, apiAdd, apiPatch, apiRemove, apiWipe } from "../../lib/persist.js";
+import { uploadFile } from "../../lib/upload.js";
 
 const CATS = ["تدبّر", "حفظ", "تجويد", "تربية", "همّة", "إجازة", "عام"];
 
@@ -13,13 +15,16 @@ export default function BlogPanel({ posts, reload, toast, defaultAuthor = "إد�
 
   const list = ownerOnly ? (posts || []).filter((p) => (p.author || "") === defaultAuthor) : (posts || []);
 
-  function onImage(e) {
+  async function onImage(e) {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
     if (file.size > 2.5 * 1024 * 1024) { toast("حجم الصورة كبير — استخدم صورة أصغر من 2.5MB"); return; }
-    const r = new FileReader();
-    r.onload = () => setForm((f) => ({ ...f, image: String(r.result || "") }));
-    r.readAsDataURL(file);
+    try {
+      const up = await uploadFile(file, "blog");
+      setForm((f) => ({ ...f, image: up.url }));
+    } catch (err) {
+      toast((err && err.message) || "تعذّر رفع الصورة");
+    }
   }
   function clearImage() { setForm((f) => ({ ...f, image: "" })); if (fileRef.current) fileRef.current.value = ""; }
 
@@ -30,8 +35,14 @@ export default function BlogPanel({ posts, reload, toast, defaultAuthor = "إد�
       date: form.date.trim(), image: form.image || "", body: form.body.trim(),
     };
     if (!entry.title || !entry.body) { toast("اكتب عنوان المقال ونصّه"); return; }
-    if (editId) { Store.updateBlog(editId, entry); toast("تم تحديث المقال"); }
-    else { Store.addBlog(entry); toast("تم نشر المقال في المدوّنة"); }
+    if (editId) {
+      persistLocal(() => Store.updateBlog(editId, entry), () => apiPatch("blog", editId, entry));
+      toast("تم تحديث المقال");
+    } else {
+      const withId = { ...entry, id: "b" + Date.now() };
+      persistLocal(() => Store.addBlog(withId), () => apiAdd("blog", withId));
+      toast("تم نشر المقال في المدوّنة");
+    }
     reset();
     reload();
   }
@@ -43,11 +54,14 @@ export default function BlogPanel({ posts, reload, toast, defaultAuthor = "إد�
   function reset() { setForm(empty); setEditId(""); if (fileRef.current) fileRef.current.value = ""; }
   function remove(id) {
     if (!confirm("حذف هذا المقال من المدوّنة؟")) return;
-    Store.removeBlog(id); reload(); toast("تم حذف المقال");
+    persistLocal(() => Store.removeBlog(id), () => apiRemove("blog", id));
+    reload(); toast("تم حذف المقال");
   }
   function resetAll() {
-    if (!confirm("استعادة مقالات المدوّنة الافتراضية؟ سيحذف ما أضفته.")) return;
-    Store.resetBlog(); reload(); toast("تمت استعادة المقالات الافتراضية");
+    if (!confirm("حذف كل مقالات المدوّنة؟")) return;
+    persistLocal(() => Store.saveBlog([]), () => apiWipe("blog"));
+    reload();
+    toast("تم مسح المقالات");
   }
 
   return (
@@ -87,7 +101,7 @@ export default function BlogPanel({ posts, reload, toast, defaultAuthor = "إد�
       <div className="admin-card">
         <div className="admin-head-row">
           <div><h2>{ownerOnly ? "مقالاتي" : "مقالات المدوّنة"}</h2><p className="muted">{ownerOnly ? "المقالات التي نشرتها." : "كل المقالات المنشورة في الموقع."}</p></div>
-          {!ownerOnly && <button className="btn btn--gold-outline btn--sm" onClick={resetAll}>استعادة الافتراضي</button>}
+          {!ownerOnly && <button className="btn btn--gold-outline btn--sm" onClick={resetAll}>مسح الكل</button>}
         </div>
         {!list.length ? (
           <p className="muted" style={{ padding: "10px 2px" }}>لا توجد مقالات بعد — أضِف مقالًا من الأعلى.</p>

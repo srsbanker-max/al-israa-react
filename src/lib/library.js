@@ -89,7 +89,8 @@ export function notifyLibraryUpdate() {
 }
 
 export function isExternalLibraryUrl(url) {
-  return /^https?:\/\//i.test(String(url || "").trim());
+  const s = String(url || "").trim();
+  return /^https?:\/\//i.test(s) || s.startsWith("/uploads/");
 }
 
 export function isLibraryDriveUrl(url) {

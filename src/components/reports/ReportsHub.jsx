@@ -1,10 +1,10 @@
-import { downloadCsv, printReport, fmtReportDate } from "../../lib/reports.js";
+import { downloadExcel, printReport, fmtReportDate } from "../../lib/reports.js";
 
 function ReportCard({ report, academyName, toast }) {
   const preview = report.build();
   const hasRows = preview.rows && preview.rows.length > 0;
 
-  function runPrint() {
+  function runPrint(asPdf) {
     if (!hasRows && report.requireData !== false) {
       toast("لا توجد بيانات في هذا التقرير");
       return;
@@ -12,7 +12,7 @@ function ReportCard({ report, academyName, toast }) {
     const data = report.build();
     const ok = printReport({
       title: report.title,
-      subtitle: data.subtitle || report.description,
+      subtitle: data.subtitle || report.description || (asPdf ? "تصدير PDF — اختر «حفظ كـ PDF» من نافذة الطباعة" : "طباعة التقرير"),
       academyName,
       stats: data.stats,
       headers: data.headers,
@@ -20,14 +20,15 @@ function ReportCard({ report, academyName, toast }) {
       footer: report.footer,
     });
     if (!ok) toast("يرجى السماح بالنوافذ المنبثقة للطباعة");
+    else if (asPdf) toast("اختر «حفظ كـ PDF» من نافذة الطباعة");
   }
 
-  function runCsv() {
+  function runExcel() {
     if (!hasRows) { toast("لا توجد بيانات للتصدير"); return; }
     const data = report.build();
     const date = new Date().toISOString().slice(0, 10);
-    downloadCsv((data.filename || "report") + "-" + date + ".csv", data.headers, data.rows);
-    toast("تم تنزيل CSV");
+    downloadExcel((data.filename || "report") + "-" + date, data.headers, data.rows, report.title || "تقرير");
+    toast("تم تنزيل ملف Excel");
   }
 
   return (
@@ -47,10 +48,11 @@ function ReportCard({ report, academyName, toast }) {
         </div>
       )}
       <div className="report-card__actions">
-        <button type="button" className="btn btn--gold btn--sm" onClick={runPrint}>🖨 طباعة / PDF</button>
-        {report.csv !== false && (
-          <button type="button" className="btn btn--gold-outline btn--sm" onClick={runCsv}>⬇ CSV</button>
+        {report.excel !== false && (
+          <button type="button" className="btn btn--gold btn--sm" onClick={runExcel}>Excel</button>
         )}
+        <button type="button" className="btn btn--gold-outline btn--sm" onClick={() => runPrint(true)}>PDF</button>
+        <button type="button" className="btn btn--gold-outline btn--sm" onClick={() => runPrint(false)}>طباعة</button>
       </div>
     </article>
   );

@@ -1,5 +1,5 @@
 /* ============================================================
-   مقرأة الإسراء العالمية — مولّد الشهادات (تصميم فاخر فاتح)
+   أكاديمية و مقرأة الإسراء العالمية — مولّد الشهادات (تصميم فاخر فاتح)
    يفتح الشهادة في نافذة جديدة جاهزة للطباعة أو الحفظ PDF.
    تُعبّأ البيانات تلقائيًا من ملف الطالب ويمكن لمدير المقرأة
    تعديلها يدويًا قبل الإصدار.
@@ -29,11 +29,12 @@ function defaultGreg() {
 export function issueCertificate(opts = {}) {
   const {
     name = "",
+    studentNo = "",
     region = "",
     juzText = "",
     grade = "ممتاز",
     supervisor = "",
-    academyName = "مقرأة الإسراء العالمية",
+    academyName = "أكاديمية و مقرأة الإسراء العالمية",
     academySub = "لتعليم وتحفيظ القرآن الكريم",
     hijri,
     greg,
@@ -43,7 +44,7 @@ export function issueCertificate(opts = {}) {
     leadSuffix = "بتقديرٍ واعتزازٍ بأن الأخ/ت:",
     achievementLabel = "قد أتمَّ وسردَ الجزء:",
     gradeLabel = "بتقديرٍ:",
-    bodyText = "وذلك بعد اجتياز التسميع والإتقان المقرر في المقرأة.\nوإننا إذ نمنحه/ها هذه الشهادة، فإننا نوصيه/ها بتقوى الله تعالى، وتعاهد القرآن الكريم حفظًا ومراجعةً وعملًا.",
+    bodyText = "وذلك بعد اجتياز التسميع والإتقان المقرّر في المقرأة.\nوإننا إذ نمنحه/ها هذه الشهادة، فإننا نوصيه/ها بتقوى الله تعالى، وتعاهد القرآن الكريم حفظًا ومراجعةً وعملًا.",
     signLabel = "المعلّم/ة:",
     sealLabel = "الختم:",
   } = opts;
@@ -134,6 +135,9 @@ export function issueCertificate(opts = {}) {
   .seal-wrap{position:relative;text-align:center}
   .seal-wrap .k{font-weight:700;color:#6a5d38;margin-bottom:14px}
   .seal-wrap .v{border-bottom:1px solid #aa9a6a;padding-bottom:7px;min-width:200px;display:inline-block;line-height:1.4}
+  .stu-no{text-align:center;color:#6a5d38;font-size:.92rem;font-weight:700;align-self:flex-end;padding-bottom:6px}
+  .stu-no b{display:inline-block;margin-inline-start:6px;color:#0f5c3f;font-family:'Tajawal',sans-serif;font-size:1.05rem;
+    letter-spacing:1px;border:1.5px solid #c9a648;border-radius:8px;padding:2px 12px;background:rgba(201,166,72,.08)}
   .red-seal{position:absolute;left:50%;bottom:-10px;transform:translateX(-50%) rotate(-9deg);
     width:118px;height:118px;opacity:.85;mix-blend-mode:multiply;pointer-events:none;object-fit:contain}
   /* تحويل شعار المقرأة إلى ختم أحمر */
@@ -160,7 +164,7 @@ export function issueCertificate(opts = {}) {
     <span class="edge edge--t"></span><span class="edge edge--b"></span><span class="edge edge--l"></span><span class="edge edge--r"></span>
     ${corner("tl")}${corner("tr")}${corner("bl")}${corner("br")}
 
-    <img class="header-img" src="${header}" alt="مقرأة الإسراء العالمية - شهادة" />
+    <img class="header-img" src="${header}" alt="أكاديمية و مقرأة الإسراء العالمية - شهادة" />
     ${titleHtml}
 
     <div class="body">
@@ -183,6 +187,7 @@ export function issueCertificate(opts = {}) {
         <div class="k">${esc(signLabel)}</div>
         <div class="v">${esc(supervisor) || "&nbsp;"}</div>
       </div>
+      ${String(studentNo).trim() ? `<div class="stu-no">رقم الطالب:<b>${esc(studentNo)}</b></div>` : ""}
       <div class="seal-wrap">
         <div class="k">${esc(sealLabel)}</div>
         <div class="v">&nbsp;</div>
@@ -239,7 +244,7 @@ function redSeal() {
     ${dots}
     <g fill="${R}" font-family="'Aref Ruqaa','Amiri',serif" font-weight="700">
       <text font-size="10.5" letter-spacing="0.5" text-anchor="middle">
-        <textPath href="#sealTop" startOffset="50%">مقرأة الإسراء العالمية</textPath>
+        <textPath href="#sealTop" startOffset="50%">أكاديمية و مقرأة الإسراء العالمية</textPath>
       </text>
       <text font-size="8" letter-spacing="0.5" text-anchor="middle">
         <textPath href="#sealBot" startOffset="50%">لتعليم وتحفيظ القرآن الكريم</textPath>

@@ -4,6 +4,7 @@
    - عند تفعيل Google Apps Script: العدّ مركزي لجميع الزوار
    - بدون سحابة: يُخزَّن محليًا مع رقم بداية اختياري من الإعدادات
    ============================================================ */
+import { hasAnalyticsConsent } from "./consent.js";
 import Cloud, { cloudOn } from "./cloud.js";
 import Store from "./store.js";
 
@@ -49,8 +50,9 @@ export async function refreshVisitorCount() {
   return getVisitorCount();
 }
 
-/** تسجيل زيارة جديدة (مرة واحدة لكل جلسة) */
+/** تسجيل زيارة جديدة (مرة واحدة لكل جلسة) — بعد موافقة ملفات الارتباط فقط */
 export async function recordVisit() {
+  if (!hasAnalyticsConsent()) return getVisitorCount();
   if (sessionStorage.getItem(SESSION_KEY)) return getVisitorCount();
   sessionStorage.setItem(SESSION_KEY, "1");
 

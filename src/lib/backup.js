@@ -1,5 +1,5 @@
 /* ============================================================
-   مقرأة الإسراء العالمية — نسخ احتياطي / استرجاع لكل البيانات
+   أكاديمية و مقرأة الإسراء العالمية — نسخ احتياطي / استرجاع لكل البيانات
    يحفظ كل بيانات المقرأة في ملف JSON يمكن استرجاعه لاحقًا أو
    نقله إلى جهاز آخر — فلا تضيع البيانات عند حذف البرنامج.
    ============================================================ */
@@ -9,10 +9,12 @@ import Store from "./store.js";
 const BACKUP_KEYS = [
   Store.KEYS.settings, Store.KEYS.schedule, Store.KEYS.registrations,
   Store.KEYS.management, Store.KEYS.supervisors, Store.KEYS.live,
-  Store.KEYS.progress, Store.KEYS.tasks, Store.KEYS.exams,
+  Store.KEYS.progress, Store.KEYS.tasks, Store.KEYS.exams, Store.KEYS.muhaffizScores,
   Store.KEYS.messages, Store.KEYS.honors, Store.KEYS.blog, Store.KEYS.media, Store.KEYS.library,
+  Store.KEYS.quranReflections, Store.KEYS.memorizerSamples, Store.KEYS.isnadReadings,
   Store.KEYS.subjects, Store.KEYS.subjectGrades, Store.KEYS.fees, Store.KEYS.homeContent, Store.KEYS.certificates,
-  Store.KEYS.avatars, Store.KEYS.visitors, Store.KEYS.theme,
+  Store.KEYS.avatars, Store.KEYS.visitors, Store.KEYS.theme, Store.KEYS.permissions,
+  Store.KEYS.userPermissions, Store.KEYS.deputies, Store.KEYS.academyStats, Store.KEYS.reviews,
 ];
 
 export function exportData() {

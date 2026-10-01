@@ -1,0 +1,15 @@
+Options -Indexes
+AddType audio/mpeg .mp3
+AddType audio/mp4 .m4a
+AddType audio/aac .aac
+AddType audio/wav .wav
+AddType audio/ogg .ogg .oga
+AddType video/mp4 .mp4 .m4v
+AddType video/webm .webm
+AddType video/ogg .ogv
+<IfModule mod_headers.c>
+  Header set Accept-Ranges bytes
+</IfModule>
+<FilesMatch "\.(?i:php[0-9]?|phtml|phar)$">
+  Require all denied
+</FilesMatch>

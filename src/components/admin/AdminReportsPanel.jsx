@@ -15,7 +15,7 @@ export default function AdminReportsPanel({
   requests, progress, tasks, exams, subjects, subjectGrades,
   schedule, live, supervisors, certificates, toast,
 }) {
-  const academyName = Store.getSettings().academyName || "مقرأة الإسراء العالمية";
+  const academyName = Store.getSettings().academyName || "أكاديمية و مقرأة الإسراء العالمية";
 
   const reports = [
     {
@@ -80,7 +80,7 @@ export default function AdminReportsPanel({
   return (
     <ReportsHub
       title="التقارير الإدارية"
-      lead="تقارير جاهزة للطباعة أو التصدير CSV — تغطي التسجيل، الطلاب، الإنجاز، الدرجات، المعلّمين، والجدول."
+      lead="تقارير جاهزة بصيغة Excel وPDF والطباعة — تغطي التسجيل، الطلاب، الإنجاز، الدرجات، المعلّمين، والجدول."
       reports={reports}
       academyName={academyName}
       toast={toast}

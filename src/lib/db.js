@@ -1,5 +1,5 @@
 /* ============================================================
-   مقرأة الإسراء العالمية — Supabase data layer (CRUD)
+   أكاديمية و مقرأة الإسراء العالمية — Supabase data layer (CRUD)
    - يحوّل بين أعمدة قاعدة البيانات (snake_case) وأشكال الواجهة (camelCase).
    - كل دالة تُرجع null عند الفشل/التعطّل ليتمكّن النداء من الرجوع المحلي.
    ============================================================ */
@@ -8,7 +8,38 @@ import { supabase, supaOn } from "./supabase.js";
 /* تحويل صف قاعدة البيانات -> كائن الواجهة، والعكس، لكل جدول */
 const MAP = {
   registrations: { table: "registrations" },
-  supervisors: { table: "supervisors" },
+  supervisors: {
+    table: "supervisors",
+    toJs: (r) => ({
+      ...r,
+      requestedRole: r.requested_role || "",
+      userId: r.user_id || "",
+      createdAt: r.created_at || "",
+      maxStudents: r.max_students != null ? r.max_students : "",
+      programs: Array.isArray(r.programs)
+        ? r.programs
+        : String(r.programs || "")
+            .split("|")
+            .map((p) => p.trim())
+            .filter(Boolean),
+      active: r.active !== false && r.active !== "false",
+    }),
+    toDb: (o) => {
+      const programs = Array.isArray(o.programs)
+        ? o.programs.filter(Boolean).join("|")
+        : String(o.programs || "");
+      const maxRaw = o.maxStudents != null && o.maxStudents !== "" ? Number(o.maxStudents) : null;
+      return {
+        ...strip(o, ["requestedRole", "userId", "createdAt", "maxStudents", "programs", "active"]),
+        requested_role: o.requestedRole || "",
+        user_id: o.userId || "",
+        created_at: o.createdAt || o.created_at || new Date().toISOString(),
+        max_students: Number.isFinite(maxRaw) ? maxRaw : null,
+        programs,
+        active: o.active !== false,
+      };
+    },
+  },
   management: { table: "management" },
   schedule: { table: "schedule" },
   live: {

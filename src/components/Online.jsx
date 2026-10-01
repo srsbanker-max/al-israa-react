@@ -1,12 +1,20 @@
 import { useEffect, useState } from "react";
 import Reveal from "./Reveal.jsx";
 import Store from "../lib/store.js";
-import { loadLiveSessions } from "../lib/data.js";
-import { studentLiveSessions } from "../lib/calendar.js";
+import { loadLiveSessions, loadSchedule } from "../lib/data.js";
+import {
+  studentLiveSessions,
+  liveSessionsForToday,
+  buildLiveFromSchedule,
+  extractSessionClock,
+  fmtTime,
+  currentWeekStart,
+} from "../lib/calendar.js";
 import { useApp } from "../context/AppContext.jsx";
 import { fmtNum } from "../lib/format.js";
 import { useHomeContent } from "../hooks/useHomeContent.js";
 import { homeText } from "../lib/homeContent.js";
+import { can } from "../lib/permissions.js";
 
 // واتساب: حوّل رقم الهاتف إلى رابط wa.me إن لم يكن الرابط مكتملًا.
 function normalizeLink(raw) {
@@ -21,7 +29,7 @@ function normalizeLink(raw) {
 const isWhatsapp = (url) => /wa\.me|whatsapp/i.test(url);
 const isZoom = (url) => /zoom\.us|zoom\.com/i.test(url);
 
-function DeviceCard({ session, settings, multi, liveBadge }) {
+function DeviceCard({ session, settings, multi, liveBadge, canJoin = true, en = false }) {
   const link = normalizeLink(session.link || settings.liveLink);
   const label = (settings.liveLabel || "").trim() || "انضم للحلقة المباشرة";
   const note = (settings.liveNote || "").trim();
@@ -29,7 +37,9 @@ function DeviceCard({ session, settings, multi, liveBadge }) {
   const title = (session.title || "").trim();
   const topic = (session.topic || "").trim();
   const teacher = (session.teacher || "").trim();
-  const time = (session.time || "").trim();
+  // نفس تنسيق عمود الوقت في جدول اللقاءات (مثل: 4:32 مساءً)
+  const clock = extractSessionClock(session);
+  const timeLabel = clock && clock !== "99:99" ? fmtTime(clock, en) : "";
 
   return (
     <div className={"live-card" + (multi ? " live-card--multi" : "")}>
@@ -38,7 +48,7 @@ function DeviceCard({ session, settings, multi, liveBadge }) {
         <div className="device__screen">
           <img src="/assets/logo.png" alt="" className="device__logo" />
           <div className="device__live"><span className="dot" /> {liveBadge}</div>
-          {time && <div className="device__time">🕒 {time}</div>}
+          {timeLabel && <div className="device__time">🕒 {timeLabel}</div>}
           {title && <div className="device__title">{title}</div>}
           {topic && <div className="device__topic">{topic}</div>}
           {teacher && <div className="device__teacher"><span className="device__teacher-ic">👤</span> {teacher}</div>}
@@ -46,13 +56,17 @@ function DeviceCard({ session, settings, multi, liveBadge }) {
         </div>
       </div>
       <div className="live-join">
-        {link ? (
+        {link && canJoin ? (
           <>
             <a className="btn btn--gold live-join__btn" href={link} target="_blank" rel="noopener noreferrer">
               <span className="live-join__ic">{icon}</span> {label}
             </a>
             {note && <p className="live-join__note">{note}</p>}
           </>
+        ) : link && !canJoin ? (
+          <p className="live-join__note live-join__note--muted">
+            رابط الانضمام غير متاح لحسابك حسب صلاحيات المقرأة.
+          </p>
         ) : (
           <p className="live-join__note live-join__note--muted">
             سيظهر هنا رابط الانضمام للحلقة المباشرة (زووم أو واتساب) فور إضافته من لوحة الإدارة.
@@ -71,38 +85,54 @@ export default function Online({ settings }) {
   const features = Array.isArray(o.features) ? o.features : [];
   const s = settings || Store.getSettings();
   const [live, setLive] = useState([]);
+  const [schedule, setSchedule] = useState([]);
 
   useEffect(() => {
     let alive = true;
-    const refresh = () => loadLiveSessions().then((d) => { if (alive) setLive(Array.isArray(d) ? d : []); });
+    const refresh = () => {
+      Promise.all([loadLiveSessions(), loadSchedule()]).then(([liveRows, scheduleRows]) => {
+        if (!alive) return;
+        setLive(Array.isArray(liveRows) ? liveRows : []);
+        setSchedule(Array.isArray(scheduleRows) ? scheduleRows : []);
+      });
+    };
     refresh();
     const onFocus = () => refresh();
-    const onStorage = (e) => { if (e.key === Store.KEYS.live || e.key === Store.KEYS.schedule) refresh(); };
+    const onLive = () => refresh();
+    const onStorage = (e) => {
+      if (
+        e.key === Store.KEYS.live || e.key === "israa_live"
+        || e.key === Store.KEYS.schedule || e.key === "israa_schedule"
+      ) refresh();
+    };
     window.addEventListener("focus", onFocus);
     window.addEventListener("storage", onStorage);
+    window.addEventListener("israa-live-update", onLive);
+    window.addEventListener("israa-schedule-update", onLive);
     const t = setInterval(refresh, 30000);
     return () => {
       alive = false;
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("storage", onStorage);
+      window.removeEventListener("israa-live-update", onLive);
+      window.removeEventListener("israa-schedule-update", onLive);
       clearInterval(t);
     };
   }, []);
 
+  // مواعيد أسبوع المقرأة الحالي فقط → لقاءات مباشرة (+ اليدوية)
+  const merged = buildLiveFromSchedule(schedule, live, currentWeekStart());
   const genderOk = (e) => !me || !me.gender || !e.gender || e.gender === me.gender;
-  const visibleLive = live.filter(genderOk);
+  const visibleLive = merged.filter(genderOk);
   const teacherLive = me && me.supervisor
-    ? studentLiveSessions(live, { supervisor: me.supervisor, gender: me.gender })
+    ? studentLiveSessions(merged, { supervisor: me.supervisor, gender: me.gender })
     : [];
-  const displayLive = me && me.supervisor ? teacherLive : visibleLive;
-
-  // إن لم يضِف المدير/المعلّم حلقات، نعرض بطاقة واحدة من الإعدادات (للزائر أو طالب بلا معلّم معيّن).
-  const sessions = displayLive.length
-    ? displayLive
-    : (me && me.supervisor
-      ? []
-      : [{ id: "default", title: s.liveTitle, topic: s.liveTopic, teacher: s.liveTeacher, link: s.liveLink }]);
+  const scoped = me && me.supervisor ? teacherLive : visibleLive;
+  // لقاءات نفس اليوم فقط — مرتّبة بساعة الموعد؛ نفس الساعة = شاشات متعددة
+  const sessions = liveSessionsForToday(scoped);
   const multi = sessions.length > 1;
+  // الزائر العام يمكنه الانضمام؛ المسجّل يخضع لصلاحية live.join
+  const canJoin = !me || can(me, "live.join");
 
   return (
     <section id="online" className="section online">
@@ -125,13 +155,21 @@ export default function Online({ settings }) {
           {!sessions.length ? (
             <p className="live-join__note live-join__note--muted">
               {me && me.supervisor
-                ? (en ? "Your teacher's live sessions will appear here once added." : "ستظهر هنا لقاءات معلّمك فور إضافتها.")
-                : (en ? "Live sessions will appear here soon." : "ستظهر الحلقات المباشرة هنا قريبًا.")}
+                ? (en ? "No live session for your teacher today." : "لا توجد حلقة مباشرة لمعلّمك اليوم.")
+                : (en ? "No live sessions scheduled for today." : "لا توجد حلقات مباشرة لهذا اليوم.")}
             </p>
           ) : (
             <div className={"online__lives" + (multi ? " is-multi" : "")}>
               {sessions.map((session) => (
-                <DeviceCard key={session.id} session={session} settings={s} multi={multi} liveBadge={homeText("online", "liveBadge", en, home)} />
+                <DeviceCard
+                  key={session.id}
+                  session={session}
+                  settings={s}
+                  multi={multi}
+                  liveBadge={homeText("online", "liveBadge", en, home)}
+                  canJoin={canJoin}
+                  en={en}
+                />
               ))}
             </div>
           )}

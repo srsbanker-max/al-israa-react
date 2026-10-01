@@ -19,8 +19,20 @@ export default function HonorBoard() {
 
   useEffect(() => {
     let alive = true;
-    loadHonors().then((d) => { if (alive) setHonors(Array.isArray(d) ? d : []); });
-    return () => { alive = false; };
+    const refresh = () => {
+      loadHonors()
+        .then((d) => { if (alive) setHonors(Array.isArray(d) ? d : []); })
+        .catch(() => { if (alive) setHonors(Store.getHonors()); });
+    };
+    refresh();
+    const onUp = () => refresh();
+    window.addEventListener("israa-honors-update", onUp);
+    window.addEventListener("focus", onUp);
+    return () => {
+      alive = false;
+      window.removeEventListener("israa-honors-update", onUp);
+      window.removeEventListener("focus", onUp);
+    };
   }, []);
 
   useEffect(() => {

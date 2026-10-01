@@ -1,6 +1,10 @@
 import { useMemo, useState } from "react";
 import Store from "../../lib/store.js";
+import { persistLocal, apiAdd, apiPatch, apiRemove } from "../../lib/persist.js";
 import { fmtMoney, parseFeeAmount, feeStatusLabel, feeStatusClass, sumFees, CURRENCY_LABEL_AR } from "../../lib/fees.js";
+import ExportBar from "../ExportBar.jsx";
+import { buildFeesListReport } from "../../lib/reports.js";
+import { NameWithView } from "../ViewFileBtn.jsx";
 
 const todayISO = () => new Date().toISOString().slice(0, 10);
 
@@ -12,7 +16,7 @@ function fmtD(d) {
 
 const EMPTY = { studentId: "", title: "", amount: "", dueDate: "", status: "pending", note: "" };
 
-export default function FeesPanel({ students, fees, reload, toast }) {
+export default function FeesPanel({ students, fees, reload, toast, onOpenStudent }) {
   const [filterStudent, setFilterStudent] = useState("all");
   const [form, setForm] = useState(() => ({ ...EMPTY, dueDate: todayISO() }));
   const [editId, setEditId] = useState("");
@@ -31,6 +35,7 @@ export default function FeesPanel({ students, fees, reload, toast }) {
   }), [fees]);
 
   const studentName = (id) => students.find((s) => s.id === id)?.name || "—";
+  const feesReport = useMemo(() => buildFeesListReport(filtered, students), [filtered, students]);
 
   function submit(e) {
     e.preventDefault();
@@ -47,10 +52,11 @@ export default function FeesPanel({ students, fees, reload, toast }) {
       note: form.note.trim(),
     };
     if (editId) {
-      Store.updateFee(editId, entry);
+      persistLocal(() => Store.updateFee(editId, entry), () => apiPatch("fees", editId, entry));
       toast("تم تحديث المستحق");
     } else {
-      Store.addFee(entry);
+      const withId = { ...entry, id: "fee" + Date.now(), createdAt: new Date().toISOString() };
+      persistLocal(() => Store.addFee(withId), () => apiAdd("fees", withId));
       toast("تمت إضافة المستحق");
     }
     resetForm();
@@ -77,13 +83,14 @@ export default function FeesPanel({ students, fees, reload, toast }) {
 
   function remove(id) {
     if (!confirm("حذف هذا المستحق؟")) return;
-    Store.removeFee(id);
+    persistLocal(() => Store.removeFee(id), () => apiRemove("fees", id));
     reload();
     toast("تم الحذف");
   }
 
   function togglePaid(f) {
-    Store.updateFee(f.id, { status: f.status === "paid" ? "pending" : "paid" });
+    const status = f.status === "paid" ? "pending" : "paid";
+    persistLocal(() => Store.updateFee(f.id, { status }), () => apiPatch("fees", f.id, { status }));
     reload();
     toast(f.status === "paid" ? "أُعيد كمستحق" : "تم تسجيل الدفع");
   }
@@ -143,12 +150,22 @@ export default function FeesPanel({ students, fees, reload, toast }) {
             <h2>المستحقات المسجّلة</h2>
             <p className="muted">{filtered.length} بندًا</p>
           </div>
-          <div className="field" style={{ minWidth: 220, margin: 0 }}>
-            <label htmlFor="feeFilter">تصفية حسب الطالب</label>
-            <select id="feeFilter" value={filterStudent} onChange={(e) => setFilterStudent(e.target.value)}>
-              <option value="all">جميع الطلاب</option>
-              {students.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
+            <ExportBar
+              title="تقرير المستحقات المالية"
+              filename={feesReport.filename}
+              headers={feesReport.headers}
+              rows={feesReport.rows}
+              stats={feesReport.stats}
+              toast={toast}
+            />
+            <div className="field" style={{ minWidth: 220, margin: 0 }}>
+              <label htmlFor="feeFilter">تصفية حسب الطالب</label>
+              <select id="feeFilter" value={filterStudent} onChange={(e) => setFilterStudent(e.target.value)}>
+                <option value="all">جميع الطلاب</option>
+                {students.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </div>
           </div>
         </div>
         <div className="admin-table-wrap">
@@ -161,7 +178,13 @@ export default function FeesPanel({ students, fees, reload, toast }) {
                 <tr><td colSpan="7" className="schedule__empty">لا توجد مستحقات — أضف من النموذج أعلاه.</td></tr>
               ) : filtered.map((f) => (
                 <tr key={f.id}>
-                  <td><strong>{studentName(f.studentId)}</strong></td>
+                  <td>
+                    <NameWithView
+                      name={studentName(f.studentId)}
+                      title={`عرض ملف ${studentName(f.studentId)}`}
+                      onView={onOpenStudent && f.studentId ? () => onOpenStudent(f.studentId) : undefined}
+                    />
+                  </td>
                   <td>{f.title}</td>
                   <td dir="ltr">{fmtMoney(f.amount)}</td>
                   <td>{fmtD(f.dueDate)}</td>

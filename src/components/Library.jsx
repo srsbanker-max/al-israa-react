@@ -13,7 +13,9 @@ function LibraryCardBtn({ item, en }) {
   const label = en ? (item.ctaEn || item.cta || "Open") : (item.cta || "افتح");
 
   useEffect(() => {
-    if (!item.pdfRef) {
+    const publicUrl = String(item.url || "").trim();
+    const hasPublic = /^https?:\/\//i.test(publicUrl) || publicUrl.startsWith("/uploads/");
+    if (!item.pdfRef || hasPublic) {
       setHref(resolveLibraryHref(item));
       setLoading(false);
       return;

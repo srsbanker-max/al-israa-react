@@ -3,6 +3,7 @@ import Reveal from "./Reveal.jsx";
 import { useApp } from "../context/AppContext.jsx";
 import { useHomeContent } from "../hooks/useHomeContent.js";
 import { homeText } from "../lib/homeContent.js";
+import { fixArabicSpelling } from "../lib/arabicSpelling.js";
 
 function pattern() {
   return (
@@ -20,7 +21,7 @@ function pattern() {
 }
 
 function LicenseDoc({ settings, en, home }) {
-  const name = settings.academyName || "مقرأة الإسراء العالمية";
+  const name = fixArabicSpelling(settings.academyName || "أكاديمية و مقرأة الإسراء العالمية");
   return (
     <div className="license-doc">
       {pattern()}

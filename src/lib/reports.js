@@ -1,11 +1,18 @@
 /* ============================================================
-   تقارير المقرأة — تجميع البيانات + طباعة + CSV
+   تقارير المقرأة — تجميع البيانات + طباعة + Excel + CSV
    ============================================================ */
 import Store from "./store.js";
 import { buildStudentsProgressList, totalJuzFromEntries } from "./progressStats.js";
 import { buildStudentSubjectRows, averageSubjectScore, subjectLabel } from "./subjects.js";
 
-const REG_STATUS = { new: "جديد", contacted: "تم التواصل", done: "مكتمل" };
+const REG_STATUS = {
+  new: "بانتظار الموافقة",
+  pending: "بانتظار الموافقة",
+  contacted: "بانتظار الموافقة",
+  done: "معتمد",
+  approved: "معتمد",
+  rejected: "مرفوض",
+};
 const GENDER = { male: "ذكر", female: "أنثى" };
 
 export function fmtReportDate(d = new Date()) {
@@ -25,16 +32,59 @@ export function fmtShortDate(iso) {
   }
 }
 
-export function downloadCsv(filename, headers, rows) {
-  const csv = "\uFEFF" + [headers, ...rows]
-    .map((row) => row.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(","))
-    .join("\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+function triggerDownload(blob, filename) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = filename;
   a.click();
   URL.revokeObjectURL(a.href);
+}
+
+export function downloadCsv(filename, headers, rows) {
+  const csv = "\uFEFF" + [headers, ...rows]
+    .map((row) => row.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(","))
+    .join("\n");
+  triggerDownload(new Blob([csv], { type: "text/csv;charset=utf-8;" }), filename);
+}
+
+/** ملف Excel حقيقي (SpreadsheetML) يفتح مباشرة في Microsoft Excel */
+export function downloadExcel(filename, headers = [], rows = [], sheetName = "تقرير") {
+  const xmlEsc = (s) => String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+  const safeSheet = String(sheetName || "تقرير").replace(/[\\/*?:\[\]]/g, " ").slice(0, 31) || "تقرير";
+  const cell = (v) => {
+    const t = String(v ?? "");
+    const num = t !== "" && /^-?\d+(\.\d+)?$/.test(t);
+    return num
+      ? `<Cell><Data ss:Type="Number">${xmlEsc(t)}</Data></Cell>`
+      : `<Cell><Data ss:Type="String">${xmlEsc(t)}</Data></Cell>`;
+  };
+  const rowXml = (row) => `<Row>${(row || []).map(cell).join("")}</Row>`;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:o="urn:schemas-microsoft-com:office:office"
+ xmlns:x="urn:schemas-microsoft-com:office:excel"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:html="http://www.w3.org/TR/REC-html40">
+ <Styles>
+  <Style ss:ID="Header"><Font ss:Bold="1"/><Interior ss:Color="#F5F0E4" ss:Pattern="Solid"/></Style>
+ </Styles>
+ <Worksheet ss:Name="${xmlEsc(safeSheet)}">
+  <Table>
+   <Row>${(headers || []).map((h) => `<Cell ss:StyleID="Header"><Data ss:Type="String">${xmlEsc(h)}</Data></Cell>`).join("")}</Row>
+   ${(rows || []).map(rowXml).join("\n   ")}
+  </Table>
+ </Worksheet>
+</Workbook>`;
+  const name = String(filename || "report").replace(/\.(csv|xlsx?)$/i, "") + ".xls";
+  triggerDownload(
+    new Blob(["\uFEFF" + xml], { type: "application/vnd.ms-excel;charset=utf-8" }),
+    name
+  );
 }
 
 function esc(s) {
@@ -74,10 +124,10 @@ tr:nth-child(even) td{background:#fafafa}
 @media print{.noprint{display:none}body{padding:12px}}
 </style></head><body>
 <div class="noprint"><button onclick="window.print()">🖨 طباعة / PDF</button><button onclick="window.close()">إغلاق</button></div>
-<div class="rpt-head"><h1>${esc(title)}</h1><p>${esc(academyName || "مقرأة الإسراء العالمية")}</p></div>
+<div class="rpt-head"><h1>${esc(title)}</h1><p>${esc(academyName || "أكاديمية و مقرأة الإسراء العالمية")}</p></div>
 <p class="rpt-meta">${esc(subtitle || "")} · ${esc(fmtReportDate())}</p>
 ${statHtml}${tableHtml}
-<div class="rpt-foot">${esc(footer || "تقرير صادر من نظام مقرأة الإسراء — للاستخدام الإداري")}</div>
+<div class="rpt-foot">${esc(footer || "تقرير صادر من نظام أكاديمية و مقرأة الإسراء — للاستخدام الإداري")}</div>
 </body></html>`;
 
   const w = window.open("", "_blank", "width=1100,height=800");
@@ -107,12 +157,38 @@ export function buildRegistrationsReport(requests) {
       { label: "تم التواصل", value: counts.contacted },
       { label: "مكتملة", value: counts.done },
     ],
-    headers: ["التاريخ", "الاسم", "الجنس", "البرنامج", "المعلّم", "الحالة", "الهاتف"],
+    headers: ["التاريخ", "الاسم", "الجنس", "البريد", "الهاتف", "البرنامج", "ملاحظات", "المعلّم", "الحالة"],
     rows: requests.map((r) => [
-      fmtShortDate(r.date), r.name, GENDER[r.gender] || "—", r.program || "—",
-      r.supervisor || "—", REG_STATUS[r.status] || r.status, r.phone || "—",
+      fmtShortDate(r.date), r.name, GENDER[r.gender] || "—", r.email || "—", r.phone || "—",
+      r.program || "—", String(r.notes || "").replace(/\n/g, " ") || "—",
+      r.supervisor || "—", REG_STATUS[r.status] || r.status,
     ]),
     filename: "تقرير-الطلبات",
+  };
+}
+
+/** قائمة حسابات الطلاب (ملفات الطلاب في النظام) */
+export function buildStudentsAccountsReport(students) {
+  const list = students || [];
+  return {
+    stats: [
+      { label: "عدد الطلاب", value: list.length },
+      { label: "بدون معلّم", value: list.filter((s) => !(s.supervisor || "").trim()).length },
+      { label: "مجمّدون", value: list.filter((s) => s.active === false || s.active === 0 || s.active === "0").length },
+    ],
+    headers: ["رقم الطالب", "الاسم", "الجنس", "البرنامج", "المستوى", "المعلّم", "الهاتف", "البريد", "الحساب"],
+    rows: list.map((s) => [
+      s.studentNo || "—",
+      s.name || "—",
+      GENDER[s.gender] || "—",
+      s.program || "—",
+      s.studyLevel != null && s.studyLevel !== "" ? String(s.studyLevel) : "—",
+      s.supervisor || "—",
+      s.phone || "—",
+      s.email || "—",
+      (s.active === false || s.active === 0 || s.active === "0") ? "مجمّد" : "مفعّل",
+    ]),
+    filename: "قائمة-الطلاب",
   };
 }
 
@@ -230,11 +306,12 @@ export function buildScheduleReport(schedule, live) {
   return {
     stats: [
       { label: "مواعيد الجدول", value: schedule.length },
-      { label: "حلقات مباشرة", value: live.length },
+      { label: "حلقات مباشرة", value: (live || []).length },
     ],
-    headers: ["اليوم", "الوقت", "النوع", "العنوان", "المعلّم", "البرنامج"],
+    headers: ["اليوم", "الوقت", "النوع", "العنوان", "المعلّم", "البرنامج", "مخصّص لـ"],
     rows: schedule.map((e) => [
-      e.day, e.time, e.type || "—", e.title, e.teacher || "—", e.program || "—",
+      e.day, e.time, (Store.TYPES && Store.TYPES[e.type]) || e.type || "—", e.title,
+      e.teacher || "—", e.program || "عام", GENDER[e.gender] || "الجميع",
     ]),
     filename: "تقرير-الجدول",
   };
@@ -243,12 +320,129 @@ export function buildScheduleReport(schedule, live) {
 export function buildCertificatesReport(certificates) {
   return {
     stats: [{ label: "شهادات صادرة", value: certificates.length }],
-    headers: ["الطالب", "التاريخ", "الدرجة", "المعلّم", "البرنامج"],
+    headers: ["رقم الطالب", "الطالب", "التاريخ", "الدرجة", "المعلّم", "البرنامج"],
     rows: certificates.map((c) => [
+      c.studentNo || "—",
       c.name || c.studentName || "—", fmtShortDate(c.issuedAt), c.grade || c.percent || "—",
       c.supervisor || "—", c.program || "—",
     ]),
     filename: "تقرير-الشهادات",
+  };
+}
+
+/** قائمة المعلّمين الكاملة (للوحة الإدارة) */
+export function buildSupervisorsRosterReport(supervisors) {
+  const approved = (supervisors || []).filter((s) => !s.status || s.status === "approved").length;
+  return {
+    stats: [
+      { label: "إجمالي المعلّمين", value: (supervisors || []).length },
+      { label: "معتمدون", value: approved },
+    ],
+    headers: ["الاسم", "الجنس", "الدور", "التخصص", "الدرجة", "البرامج", "الحد الأقصى", "الحالة", "الهاتف", "البريد"],
+    rows: (supervisors || []).map((s) => {
+      const programs = Array.isArray(s.programs)
+        ? s.programs.join(" · ")
+        : String(s.programs || "").split("|").filter(Boolean).join(" · ");
+      const st = s.status === "pending" ? "بانتظار الموافقة" : s.status === "rejected" ? "مرفوض" : (s.active === false ? "مجمّد" : "مفعّل");
+      return [
+        s.name || "—",
+        GENDER[s.gender] || "—",
+        s.role || "—",
+        s.specialty || "—",
+        s.rank || "—",
+        programs || "—",
+        s.maxStudents != null && s.maxStudents !== "" ? String(s.maxStudents) : "—",
+        st,
+        s.phone || "—",
+        s.email || "—",
+      ];
+    }),
+    filename: "قائمة-المعلّمين",
+  };
+}
+
+export function buildLiveSessionsReport(live) {
+  return {
+    stats: [{ label: "حلقات مباشرة", value: (live || []).length }],
+    headers: ["العنوان", "الموضوع", "المعلّم", "الوقت", "مخصّص لـ", "الرابط"],
+    rows: (live || []).map((e) => [
+      e.title || "—", e.topic || "—", e.teacher || "—", e.time || "—",
+      GENDER[e.gender] || "الجميع", e.link || "—",
+    ]),
+    filename: "الحلقات-المباشرة",
+  };
+}
+
+export function buildManagementReport(management) {
+  return {
+    stats: [{ label: "أعضاء الإدارة", value: (management || []).length }],
+    headers: ["الاسم", "المنصب", "الهاتف"],
+    rows: (management || []).map((m) => [m.name || "—", m.role || "—", m.phone || "—"]),
+    filename: "أعضاء-الإدارة",
+  };
+}
+
+export function buildFeesListReport(fees, students = []) {
+  const nameOf = (id) => {
+    const s = (students || []).find((x) => x.id === id);
+    return s ? s.name : id || "—";
+  };
+  const pending = (fees || []).filter((f) => f.status !== "paid");
+  const paid = (fees || []).filter((f) => f.status === "paid");
+  const sum = (arr) => arr.reduce((a, f) => a + (Number(f.amount) || 0), 0);
+  return {
+    stats: [
+      { label: "عدد البنود", value: (fees || []).length },
+      { label: "مستحق", value: sum(pending) },
+      { label: "مدفوع", value: sum(paid) },
+    ],
+    headers: ["الطالب", "البند", "المبلغ", "تاريخ الاستحقاق", "الحالة", "ملاحظة"],
+    rows: (fees || []).map((f) => [
+      nameOf(f.studentId),
+      f.title || "—",
+      f.amount != null ? String(f.amount) : "—",
+      fmtShortDate(f.dueDate),
+      f.status === "paid" ? "مدفوع" : "مستحق",
+      f.note || "—",
+    ]),
+    filename: "المستحقات-المالية",
+  };
+}
+
+export function buildDeputiesReport(deputies) {
+  return {
+    stats: [
+      { label: "نواب المشرف", value: (deputies || []).length },
+      { label: "نشطون", value: (deputies || []).filter((d) => d.active !== false).length },
+    ],
+    headers: ["الاسم", "المسمّى", "الجنس", "البريد", "اسم المستخدم", "الهاتف", "الحالة"],
+    rows: (deputies || []).map((d) => [
+      d.name || "—",
+      d.title || "—",
+      GENDER[d.gender] || "—",
+      d.email || "—",
+      d.username || "—",
+      d.phone || "—",
+      d.active === false ? "موقوف" : "نشط",
+    ]),
+    filename: "نواب-المشرف",
+  };
+}
+
+export function buildHonorsReport(honors) {
+  return {
+    stats: [{ label: "شهادات الشرف", value: (honors || []).length }],
+    headers: ["رقم الطالب", "الاسم", "الجنس", "العنوان", "البرنامج", "المعلّم", "التاريخ"],
+    rows: (honors || []).map((h) => [
+      h.studentNo || "—",
+      h.name || "—",
+      h.gender === "female" ? "أنثى" : h.gender === "male" ? "ذكر" : "—",
+      h.title || "—",
+      h.program || "—",
+      h.teacher || "—",
+      fmtShortDate(h.date) || h.date || "—",
+    ]),
+    filename: "لوحة-الشرف",
   };
 }
 

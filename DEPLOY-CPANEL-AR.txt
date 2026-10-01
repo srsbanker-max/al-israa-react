@@ -1,0 +1,50 @@
+# تثبيت موقع مقرأة الإسراء على cPanel
+# =====================================
+
+## 1) إنشاء قاعدة البيانات (MySQL)
+من cPanel → MySQL Databases:
+1. أنشئ قاعدة بيانات (مثال: palai_israa)
+2. أنشئ مستخدم MySQL بكلمة مرور قوية
+3. اربط المستخدم بالقاعدة بصلاحيات ALL PRIVILEGES
+4. انسخ الأسماء الثلاثة (Database / User / Password)
+
+ملاحظة: في cPanel غالباً يُضاف بادئة الحساب تلقائياً مثل: palai_israa
+
+## 2) توجيه الدومين maqratalesraa.com
+عند GoDaddy → DNS:
+- A Record: @ → 167.86.124.98
+- A Record: www → 167.86.124.98
+
+في cPanel → Domains → Create A New Domain:
+- Domain: maqratalesraa.com
+- Document Root: اترك الافتراضي (مثلاً /home/palai/maqratalesraa.com)
+
+## 3) رفع الملفات
+من File Manager → مجلد الدومين:
+1. ارفع maqratalesraa-full.zip
+2. Extract داخل المجلد
+3. تأكد أن المحتويات مباشرة في جذر الدومين:
+   - index.html
+   - assets/
+   - API/
+   - .htaccess
+4. Settings → Show Hidden Files لتظهر .htaccess
+
+## 4) تثبيت قاعدة البيانات
+افتح في المتصفح:
+  https://maqratalesraa.com/API/install.php
+
+أدخل:
+- رمز التثبيت: israa-install-2026
+- بيانات MySQL التي أنشأتها
+
+بعد النجاح:
+- افتح https://maqratalesraa.com/API/test.php (يجب أن يظهر success)
+- احذف الملف API/install.php للأمان
+
+## 5) تسجيل الدخول للإدارة
+كلمة المرور الافتراضية للوحة الإدارة: israa2026
+غيّرها من لوحة الإدارة → الإعدادات فوراً.
+
+## 6) HTTPS
+SSL/TLS Status → Run AutoSSL على maqratalesraa.com
